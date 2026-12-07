@@ -1,12 +1,16 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 import { DashboardClient } from "@/components/finance/DashboardClient";
 import { ExtratoClient } from "@/components/finance/ExtratoClient";
 import { FluxoDeCaixaClient } from "@/components/finance/FluxoDeCaixaClient";
 import { FloatingCofrinhoDock } from "@/components/finance/FloatingCofrinhoDock";
 import { AiChatDrawer } from "@/components/finance/AiChatDrawer";
 import { GoalsScreen } from "@/components/finance/GoalsScreen";
+import { SettingsSecurityScreen } from "@/components/finance/SettingsSecurityScreen";
+import { BottomSheetModal } from "@/components/ui/BottomSheetModal";
+import { getGoals, Goal } from "@/app/actions/goals";
 import { DashboardData, ExtratoData } from "@/types/finance";
 
 export interface CofrinhoAppShellProps {
@@ -20,17 +24,82 @@ export function CofrinhoAppShell({
   initialDashboardData,
   initialExtratoData,
 }: CofrinhoAppShellProps) {
+  const router = useRouter();
+  const hasAutoSyncedRef = useRef(false);
   const [currentTab, setCurrentTab] = useState<"home" | "extrato" | "fluxo">(initialTab);
   const [isPrivacyHidden, setIsPrivacyHidden] = useState(false);
   const [isExtratoOverlayOpen, setIsExtratoOverlayOpen] = useState(false);
   const [isAiChatOpen, setIsAiChatOpen] = useState(false);
   const [initialChatPrompt, setInitialChatPrompt] = useState<string | undefined>(undefined);
   const [isGoalsOpen, setIsGoalsOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [goalsVersion, setGoalsVersion] = useState(0);
+  const [txDetailRequest, setTxDetailRequest] = useState<{
+    txId: string;
+    nonce: number;
+  } | null>(null);
+
+  const refreshGoals = () => {
+    getGoals()
+      .then((data) => {
+        setGoals(data);
+        setGoalsVersion((v) => v + 1);
+      })
+      .catch(() => {
+        // Silencioso caso usuário não esteja autenticado
+      });
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    getGoals()
+      .then((data) => {
+        if (!cancelled) {
+          setGoals(data);
+          setGoalsVersion((v) => v + 1);
+        }
+      })
+      .catch(() => {
+        // Silencioso caso usuário não esteja autenticado
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleOpenTransactionDetail = (txId: string) => {
+    setTxDetailRequest({ txId, nonce: Date.now() });
+  };
 
   const openAiChat = (prompt?: string) => {
     setInitialChatPrompt(prompt);
     setIsAiChatOpen(true);
   };
+
+  useEffect(() => {
+    if (hasAutoSyncedRef.current) return;
+    hasAutoSyncedRef.current = true;
+
+    const controller = new AbortController();
+    fetch("/api/open-finance/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ auto: true, refreshFromBank: true }),
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { syncedConnections?: number } | null) => {
+        if (data?.syncedConnections && data.syncedConnections > 0) {
+          router.refresh();
+        }
+      })
+      .catch(() => {
+        // Silencioso em auto-sync em segundo plano
+      });
+
+    return () => controller.abort();
+  }, [router]);
 
   // Armazena a posição de rolagem de cada aba para manter o contexto do usuário
   const homeScrollRef = useRef(0);
@@ -171,8 +240,11 @@ export function CofrinhoAppShell({
             onTogglePrivacy={() => setIsPrivacyHidden((prev) => !prev)}
             onNavigateToExtrato={() => handleSwitchTab("extrato")}
             onNavigateToFluxo={() => handleSwitchTab("fluxo")}
-            onAskCofrinho={() => console.log("Pergunte ao Pierre")}
-            onOpenMascot={() => console.log("Mascote Pierre")}
+            onSelectTransaction={handleOpenTransactionDetail}
+            onAskCofrinho={() => openAiChat()}
+            onOpenMascot={() => openAiChat()}
+            onOpenGoals={() => setIsGoalsOpen(true)}
+            onOpenProfile={() => setIsSettingsOpen(true)}
           />
         </div>
 
@@ -190,9 +262,10 @@ export function CofrinhoAppShell({
             isPrivacyHidden={isPrivacyHidden}
             onTogglePrivacy={() => setIsPrivacyHidden((prev) => !prev)}
             onNavigateToHome={() => handleSwitchTab("home")}
-            onAskCofrinho={() => console.log("Pergunte ao Pierre")}
-            onOpenMascot={() => console.log("Mascote Pierre")}
+            onAskCofrinho={() => openAiChat()}
+            onOpenMascot={() => openAiChat()}
             onOverlayChange={setIsExtratoOverlayOpen}
+            externalTxOpenRequest={txDetailRequest}
           />
         </div>
 
@@ -210,13 +283,14 @@ export function CofrinhoAppShell({
             onTogglePrivacy={() => setIsPrivacyHidden((prev) => !prev)}
             onNavigateHome={() => handleSwitchTab("home")}
             onNavigateToExtrato={() => handleSwitchTab("extrato")}
+            onSelectTransaction={handleOpenTransactionDetail}
           />
         </div>
       </div>
 
       {/* Floating Liquid Glass Dock FIXO e PERMANENTE (oculto na aba de fluxo e quando modal estiver aberto na aba de extrato) */}
       <FloatingCofrinhoDock
-        hidden={currentTab === "fluxo" || (currentTab === "extrato" && isExtratoOverlayOpen)}
+        hidden={currentTab === "fluxo" || isExtratoOverlayOpen}
         activeTab={currentTab === "fluxo" ? "home" : currentTab}
         onNavigateHome={() => handleSwitchTab("home")}
         onTransfer={() => handleSwitchTab("extrato")}
@@ -232,16 +306,45 @@ export function CofrinhoAppShell({
           setInitialChatPrompt(undefined);
         }}
         initialPrompt={initialChatPrompt}
+        context={{
+          totalBalance: initialDashboardData.totalAccountsBalance,
+          monthlySpending: initialDashboardData.monthOverview.totalSpent,
+          safeToSpend: initialDashboardData.safeToSpend.amount,
+          accounts: initialDashboardData.accounts,
+          creditCards: initialDashboardData.creditCards,
+          categories: initialExtratoData.categories || [],
+          people: initialExtratoData.people || [],
+          goals,
+        }}
       />
 
       {/* Modal de Metas */}
-      {isGoalsOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-[460px] max-h-[88vh] overflow-y-auto rounded-3xl bg-[#121216] border border-white/15 p-5 shadow-2xl">
-            <GoalsScreen initialGoals={[]} onClose={() => setIsGoalsOpen(false)} />
-          </div>
-        </div>
-      )}
+      <BottomSheetModal
+        isOpen={isGoalsOpen}
+        onClose={() => {
+          setIsGoalsOpen(false);
+          refreshGoals();
+        }}
+        ariaLabel="Metas e Cofrinhos"
+      >
+        <GoalsScreen
+          key={goalsVersion}
+          initialGoals={goals}
+          onClose={() => {
+            setIsGoalsOpen(false);
+            refreshGoals();
+          }}
+        />
+      </BottomSheetModal>
+
+      {/* Modal de Configurações e Segurança */}
+      <BottomSheetModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        ariaLabel="Configurações e Segurança"
+      >
+        <SettingsSecurityScreen onClose={() => setIsSettingsOpen(false)} />
+      </BottomSheetModal>
     </main>
   );
 }

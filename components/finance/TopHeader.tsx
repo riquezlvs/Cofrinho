@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { Bell } from "lucide-react";
 
 export type SegmentType = "contas" | "cartoes" | "cartao" | "investimentos";
 
@@ -10,6 +11,8 @@ export interface TopHeaderProps {
   isPrivacyHidden: boolean;
   onTogglePrivacy: () => void;
   onOpenProfile?: () => void;
+  alertsCount?: number;
+  onOpenAlerts?: () => void;
 }
 
 export function TopHeader({
@@ -18,6 +21,8 @@ export function TopHeader({
   isPrivacyHidden,
   onTogglePrivacy,
   onOpenProfile,
+  alertsCount = 0,
+  onOpenAlerts,
 }: TopHeaderProps) {
   return (
     <header
@@ -82,8 +87,28 @@ export function TopHeader({
           </div>
         </div>
 
-        {/* Right Action: Ocultar números sensíveis */}
+        {/* Right Action: Alertas preditivos e ocultar números sensíveis */}
         <div className="flex items-center gap-2 shrink-0">
+          {onOpenAlerts && (
+            <button
+              onClick={onOpenAlerts}
+              aria-label={
+                alertsCount > 0
+                  ? `Alertas preditivos (${alertsCount})`
+                  : "Alertas preditivos"
+              }
+              className="relative w-11 h-11 rounded-full liquid-glass-btn flex items-center justify-center text-white/85 hover:text-white cursor-pointer active:scale-95 transition-all shadow-md"
+              type="button"
+            >
+              <Bell className="w-5 h-5 text-white/90" />
+              {alertsCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#ccff00] text-black text-[10px] font-extrabold leading-none flex items-center justify-center shadow-[0_0_10px_rgba(204,255,0,0.55)] border border-black tabular-nums">
+                  {alertsCount > 9 ? "9+" : alertsCount}
+                </span>
+              )}
+            </button>
+          )}
+
           {/* Privacy Eye Button with Liquid Glass */}
           <button
             onClick={onTogglePrivacy}

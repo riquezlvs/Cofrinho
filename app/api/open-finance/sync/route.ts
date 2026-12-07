@@ -1,10 +1,21 @@
 import { NextResponse } from "next/server";
-import { createClient, createAdminClient } from "@/lib/supabase/server";
+import { AuthError, requireAuth } from "@/lib/auth/session";
+import { fetchPluggyItem, isPluggyConfigured } from "@/lib/openFinance";
 import {
-  fetchPluggyAccounts,
-  fetchPluggyTransactions,
-  isPluggyConfigured,
-} from "@/lib/openFinance";
+  syncPluggyItem,
+  syncUserOpenFinanceConnections,
+} from "@/lib/openFinanceSync";
+import { hmacHash } from "@/lib/security/crypto";
+import {
+  detectInjectionAttempt,
+  pluggySyncSchema,
+  uuidSchema,
+} from "@/lib/security/validation";
+import { checkRateLimit, penalizeIp } from "@/lib/security/rateLimit";
+import {
+  extractRequestContext,
+  recordSecurityEvent,
+} from "@/lib/security/audit";
 
 export async function POST(req: Request) {
   try {
@@ -15,200 +26,180 @@ export async function POST(req: Request) {
       );
     }
 
-    const { itemId, institutionName } = (await req.json()) as {
-      itemId?: string;
-      institutionName?: string;
-    };
+    const { user, supabase } = await requireAuth();
 
-    if (!itemId) {
+    const rateLimit = await checkRateLimit(user.id, "api_pluggy_sync");
+    if (!rateLimit.allowed) {
       return NextResponse.json(
-        { error: "itemId é obrigatório." },
+        {
+          error:
+            "Limite de sincronizações atingido. Aguarde alguns minutos e tente novamente.",
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rateLimit.retryAfterSeconds) },
+        }
+      );
+    }
+
+    const rawBody = await req.json().catch(() => ({}));
+    const injection = detectInjectionAttempt(rawBody);
+    if (injection.detected) {
+      const ctx = await extractRequestContext(req);
+      await penalizeIp(ctx.ipHash);
+      await recordSecurityEvent({
+        userId: user.id,
+        userEmail: user.email,
+        category: "suspicious_activity",
+        eventType: "sqli_attempt",
+        severity: "critical",
+        title: "Tentativa de injeção na sincronização Open Finance",
+        summary:
+          "Um padrão inválido foi bloqueado durante a sincronização Open Finance.",
+        details: {
+          field: injection.field ?? "root",
+          reason: injection.reason ?? "invalid_pattern",
+        },
+        req,
+        forceEmail: true,
+      });
+
+      return NextResponse.json(
+        { error: "Entrada bloqueada por conter padrão inválido." },
         { status: 400 }
       );
     }
 
-    const supabaseAuth = await createClient();
-    const {
-      data: { user },
-    } = await supabaseAuth.auth.getUser();
-
-    const supabase = createAdminClient();
-    let userId = user?.id;
-    if (!userId) {
-      const { data: usersData } = await supabase.auth.admin.listUsers();
-      userId = usersData?.users?.[0]?.id;
-    }
-
-    if (!userId) {
+    const parsed = pluggySyncSchema.safeParse(rawBody);
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: "Usuário não autenticado e nenhum usuário padrão encontrado." },
-        { status: 401 }
+        { error: "Dados inválidos para sincronização Open Finance." },
+        { status: 400 }
       );
     }
 
-    // 1. Registra/atualiza a conexão Open Finance
-    const { error: connError } = await supabase
-      .from("open_finance_connections")
-      .upsert(
-        {
-          user_id: userId,
-          provider: "pluggy",
-          item_id: itemId,
-          institution_name: institutionName ?? "Banco conectado",
-          status: "UPDATED",
-          last_sync_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "item_id" }
-      );
+    const body = parsed.data;
 
-    if (connError) {
-      console.error("Erro ao salvar conexão:", connError);
-      return NextResponse.json(
-        { error: `Erro ao salvar conexão: ${connError.message}` },
-        { status: 500 }
-      );
-    }
+    if (body.itemId) {
+      const uuidCheck = uuidSchema.safeParse(body.itemId);
+      if (!uuidCheck.success) {
+        return NextResponse.json(
+          { error: "Identificador itemId da Pluggy inválido." },
+          { status: 400 }
+        );
+      }
 
-    // 2. Busca contas e transações na Pluggy
-    const accounts = await fetchPluggyAccounts(itemId);
-    console.log(
-      "Pluggy accounts:",
-      accounts.map((a) => ({ id: a.id, name: a.name, type: a.type, subtype: a.subtype }))
-    );
-    let syncedTransactions = 0;
+      const itemHash = hmacHash(body.itemId);
 
-    for (const acc of accounts) {
-      const isCreditCard = acc.type === "CREDIT";
-      let accountIdForTx: string | null = null;
-      let creditCardIdForTx: string | null = null;
+      const [{ data: existingByHash }, { data: existingByLegacy }] =
+        await Promise.all([
+          supabase
+            .from("open_finance_connections")
+            .select("id, user_id")
+            .eq("user_id", user.id)
+            .eq("item_id_hash", itemHash)
+            .maybeSingle(),
+          supabase
+            .from("open_finance_connections")
+            .select("id, user_id")
+            .eq("user_id", user.id)
+            .eq("item_id", body.itemId)
+            .maybeSingle(),
+        ]);
 
-      if (isCreditCard) {
-        const closingDay = acc.creditData?.balanceCloseDate
-          ? new Date(acc.creditData.balanceCloseDate).getUTCDate() || 1
-          : 1;
-        const dueDay = acc.creditData?.balanceDueDate
-          ? new Date(acc.creditData.balanceDueDate).getUTCDate() || 10
-          : 10;
+      const existingConn = existingByHash ?? existingByLegacy;
 
-        const { data: existingCard } = await supabase
-          .from("credit_cards")
-          .select("id")
-          .eq("user_id", userId)
-          .eq("name", acc.name)
-          .maybeSingle();
-
-        let upsertedCardId = existingCard?.id ?? null;
-        let cardError: { message: string } | null = null;
-
-        if (upsertedCardId) {
-          const { error } = await supabase
-            .from("credit_cards")
-            .update({
-              credit_limit: acc.creditData?.creditLimit ?? 0,
-              closing_day: closingDay,
-              due_day: dueDay,
-            })
-            .eq("id", upsertedCardId);
-          cardError = error;
-        } else {
-          const { data: insertedCard, error } = await supabase
-            .from("credit_cards")
-            .insert({
-              user_id: userId,
-              name: acc.name,
-              credit_limit: acc.creditData?.creditLimit ?? 0,
-              closing_day: closingDay,
-              due_day: dueDay,
-            })
-            .select("id")
-            .single();
-          upsertedCardId = insertedCard?.id ?? null;
-          cardError = error;
-        }
-
-        if (cardError) {
-          console.error(`Erro ao salvar cartão ${acc.name}:`, cardError);
-          return NextResponse.json(
-            { error: `Erro ao salvar cartão ${acc.name}: ${cardError.message}` },
-            { status: 500 }
-          );
-        }
-
-        creditCardIdForTx = upsertedCardId;
+      let ownerConfirmed = false;
+      if (existingConn) {
+        ownerConfirmed = existingConn.user_id === user.id;
       } else {
-        const { data: upsertedAccount, error: accError } = await supabase
-          .from("accounts")
-          .upsert(
-            {
-              user_id: userId,
-              name: acc.name,
-              balance: acc.balance,
-              external_id: acc.id,
-            },
-            { onConflict: "external_id" }
-          )
-          .select("id")
-          .single();
-
-        if (accError) {
-          console.error(`Erro ao salvar conta ${acc.name}:`, accError);
-          return NextResponse.json(
-            { error: `Erro ao salvar conta ${acc.name}: ${accError.message}` },
-            { status: 500 }
-          );
-        }
-
-        accountIdForTx = upsertedAccount?.id ?? null;
+        const pluggyItem = await fetchPluggyItem(body.itemId);
+        ownerConfirmed = pluggyItem.clientUserId === user.id;
       }
 
-      const txs = await fetchPluggyTransactions(acc.id);
-      if (txs.length > 0 && (accountIdForTx || creditCardIdForTx)) {
-        const rows = txs.map((tx) => ({
-          user_id: userId,
-          account_id: accountIdForTx,
-          credit_card_id: creditCardIdForTx,
-          description: tx.description,
-          amount: Math.abs(tx.amount),
-          type: tx.type === "DEBIT" ? "expense" : "income",
-          payment_method: isCreditCard
-            ? "credit"
-            : tx.description.toUpperCase().includes("PIX")
-            ? "pix"
-            : "debit",
-          transaction_date: tx.date.slice(0, 10),
-          status: "paid",
-          external_id: tx.id,
-        }));
+      if (!ownerConfirmed) {
+        await recordSecurityEvent({
+          userId: user.id,
+          userEmail: user.email,
+          category: "pluggy",
+          eventType: "pluggy_hijack_attempt",
+          severity: "critical",
+          title: "Tentativa de sincronizar item Open Finance não autorizado",
+          summary:
+            "O usuário tentou sincronizar um itemId da Pluggy que não pertence à sua conta.",
+          details: { itemIdHash: itemHash },
+          req,
+          forceEmail: true,
+        });
 
-        const { error: txError } = await supabase
-          .from("transactions")
-          .upsert(rows, { onConflict: "external_id" });
-
-        if (txError) {
-          console.error("Erro ao salvar transações:", txError);
-          return NextResponse.json(
-            { error: `Erro ao salvar transações: ${txError.message}` },
-            { status: 500 }
-          );
-        }
-
-        syncedTransactions += rows.length;
+        return NextResponse.json(
+          { error: "Conexão Open Finance não pertence ao usuário autenticado." },
+          { status: 403 }
+        );
       }
+
+      const result = await syncPluggyItem({
+        supabase,
+        userId: user.id,
+        itemId: body.itemId,
+        institutionName: body.institutionName,
+        refreshFromBank: Boolean(body.refreshFromBank),
+      });
+
+      if (result.isNewConnection) {
+        await recordSecurityEvent({
+          userId: user.id,
+          userEmail: user.email,
+          category: "pluggy",
+          eventType: "pluggy_bank_connected",
+          severity: "info",
+          title: "Conta bancária conectada via Open Finance",
+          summary: `Instituição "${
+            body.institutionName || "Open Finance"
+          }" conectada e sincronizada.`,
+          details: {
+            institutionName: body.institutionName || null,
+            accountsCount: result.accountsCount,
+            transactionsCount: result.transactionsCount,
+          },
+          req,
+        });
+      }
+
+      return NextResponse.json({
+        success: true,
+        syncedConnections: 1,
+        skipped: false,
+        accountsCount: result.accountsCount,
+        transactionsCount: result.transactionsCount,
+      });
     }
+
+    const result = await syncUserOpenFinanceConnections({
+      supabase,
+      userId: user.id,
+      auto: Boolean(body.auto),
+      refreshFromBank: Boolean(body.refreshFromBank),
+    });
 
     return NextResponse.json({
       success: true,
-      accountsCount: accounts.length,
-      transactionsCount: syncedTransactions,
+      ...result,
     });
   } catch (err) {
-    console.error("Open Finance sync error:", err);
+    if (err instanceof AuthError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
+
+    console.error(
+      "Open Finance sync error:",
+      err instanceof Error ? err.message : "erro desconhecido"
+    );
     return NextResponse.json(
-      {
-        error:
-          err instanceof Error ? err.message : "Erro ao sincronizar dados.",
-      },
+      { error: "Erro interno ao sincronizar Open Finance." },
       { status: 500 }
     );
   }

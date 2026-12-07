@@ -4,6 +4,12 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Cofrinho - Início",
   description: "Gerenciador financeiro pessoal inteligente",
+  manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Cofrinho",
+  },
 };
 
 export const viewport: Viewport = {

@@ -37,7 +37,7 @@ export function FloatingCofrinhoDock({
       className="fixed bottom-0 left-0 right-0 w-full max-w-full sm:max-w-[440px] md:max-w-[460px] mx-auto px-4 pb-5 sm:pb-6 pt-2 z-40 pointer-events-none flex flex-col gap-2.5"
       data-purpose="floating-bottom-dock"
     >
-      {/* 1. Cofrinho / Pierre Quick Query Pill */}
+      {/* 1. Cofrinho Quick Query Pill */}
       <div className="pointer-events-auto w-full liquid-glass rounded-2xl px-4 py-3 sm:py-3.5 min-h-[48px] flex items-center gap-3 shadow-2xl backdrop-blur-2xl border border-white/[0.14]">
         {/* Scanner / QR / Search Icon */}
         <div className="text-lime-400 shrink-0">
@@ -118,7 +118,7 @@ export function FloatingCofrinhoDock({
             </svg>
           </button>
 
-          {/* Central Mini Avatar or Pierre Team */}
+          {/* Central Mini Avatar */}
           <div className="w-9 h-9 rounded-full overflow-hidden border border-white/20 bg-gradient-to-tr from-purple-900 via-indigo-900 to-zinc-900 flex items-center justify-center shadow-inner cursor-pointer hover:scale-105 active:scale-95 transition-transform select-none">
             <div className="flex -space-x-1.5 items-center">
               <span className="text-[11px]">🐺</span>
@@ -156,13 +156,13 @@ export function FloatingCofrinhoDock({
         <button
           type="button"
           onClick={onOpenMascot}
-          aria-label="Assistente Pierre"
+          aria-label="Assistente Cofrinho"
           className="relative w-16 h-16 rounded-full liquid-glass flex items-center justify-center group active:scale-95 transition-transform cursor-pointer shrink-0 shadow-[0_8px_25px_rgba(204,255,0,0.2)] border border-white/[0.18]"
         >
           {/* Subtle glow behind mascot */}
           <div className="absolute -inset-1 bg-gradient-to-r from-lime-400/20 to-purple-400/20 rounded-full blur-sm group-hover:blur-md transition-all pointer-events-none" />
 
-          {/* Pierre Mascot Vector with Sunglasses */}
+          {/* Cofrinho Mascot Vector with Sunglasses */}
           <svg
             className="w-8 h-8 text-white relative z-10"
             viewBox="0 0 32 32"

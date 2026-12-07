@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Eye, EyeOff } from "lucide-react";
+import React, { useMemo, useState } from "react";
 import { ExtratoTransaction } from "@/types/finance";
 import { TransactionIcon } from "@/components/finance/TransactionIcon";
-import { Portal } from "@/components/ui/Portal";
+import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 interface MonthlySpendingDetailsScreenProps {
   isOpen: boolean;
@@ -65,21 +65,6 @@ export function MonthlySpendingDetailsScreen({
 }: MonthlySpendingDetailsScreenProps) {
   const [period, setPeriod] = useState<PeriodKey>("1a");
   const [activePointIdx, setActivePointIdx] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, onClose]);
 
   const {
     periodLabel,
@@ -296,49 +281,22 @@ export function MonthlySpendingDetailsScreen({
     return { coords: pts, linePath: path, areaPath: area };
   }, [series]);
 
-  if (!isOpen) return null;
-
   const focusedPoint =
     activePointIdx !== null && activePointIdx < coords.length
       ? coords[activePointIdx]
       : null;
 
   return (
-    <Portal>
-      <div
-        className="fixed inset-0 z-[100] flex justify-center bg-black/85 backdrop-blur-sm animate-in fade-in duration-200"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Gastos do mês e histórico"
-      >
-        <div className="w-full max-w-full sm:max-w-[440px] md:max-w-[460px] h-full sm:h-[94vh] sm:my-auto sm:rounded-[40px] sm:border sm:border-zinc-800/80 bg-[#050507] text-white flex flex-col overflow-hidden relative shadow-2xl">
-          {/* Header */}
-          <header className="px-4 sm:px-5 pt-4 pb-2 flex items-center justify-between shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Voltar"
-              className="w-11 h-11 rounded-full bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-white hover:bg-white/[0.14] transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onTogglePrivacy}
-              aria-label={isPrivacyHidden ? "Mostrar valores" : "Ocultar valores"}
-              className="w-11 h-11 rounded-full bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-white hover:bg-white/[0.14] transition-colors cursor-pointer"
-            >
-              {isPrivacyHidden ? (
-                <EyeOff className="w-5 h-5" />
-              ) : (
-                <Eye className="w-5 h-5" />
-              )}
-            </button>
-          </header>
-
+    <OverlayScreenShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="Gastos do mês e histórico"
+      isPrivacyHidden={isPrivacyHidden}
+      onTogglePrivacy={onTogglePrivacy}
+      ambientVariant="emerald"
+    >
           {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-10 flex flex-col gap-6">
+          <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-10 flex flex-col gap-5">
             {/* Resumo */}
             <div>
               <p className="text-sm font-medium text-zinc-400">{periodLabel}</p>
@@ -352,12 +310,12 @@ export function MonthlySpendingDetailsScreen({
             </div>
 
             {/* Gráfico de Área/Linha Verde Neon com Tooltip */}
-            <div className="relative pt-10">
+            <div className="relative rounded-[28px] liquid-glass-card p-4 pt-12">
               {focusedPoint && (
                 <div
-                  className="absolute top-0 -translate-x-1/2 px-3 py-1.5 rounded-2xl bg-white/[0.08] border border-white/[0.12] backdrop-blur-md flex flex-col items-start pointer-events-none transition-all duration-200"
+                  className="absolute top-3 -translate-x-1/2 px-3 py-1.5 rounded-2xl liquid-glass flex flex-col items-start pointer-events-none transition-all duration-200"
                   style={{
-                    left: `${Math.min(82, Math.max(18, (focusedPoint.x / 340) * 100))}%`,
+                    left: `${Math.min(80, Math.max(20, (focusedPoint.x / 340) * 100))}%`,
                   }}
                 >
                   <span className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
@@ -443,28 +401,22 @@ export function MonthlySpendingDetailsScreen({
             </div>
 
             {/* Seletor de Período: 1s | 1m | 6m | 1a */}
-            <div className="w-full p-1 rounded-full bg-white/[0.07] border border-white/[0.1] grid grid-cols-4 gap-1">
-              {(["1s", "1m", "6m", "1a"] as PeriodKey[]).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => {
-                    setPeriod(key);
-                    setActivePointIdx(null);
-                  }}
-                  className={`py-2.5 rounded-full text-sm transition-all cursor-pointer ${
-                    period === key
-                      ? "bg-white text-black font-semibold shadow-sm"
-                      : "text-zinc-300 hover:text-white font-medium"
-                  }`}
-                >
-                  {key}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              options={[
+                { value: "1s", label: "1s" },
+                { value: "1m", label: "1m" },
+                { value: "6m", label: "6m" },
+                { value: "1a", label: "1a" },
+              ]}
+              value={period}
+              onChange={(key) => {
+                setPeriod(key);
+                setActivePointIdx(null);
+              }}
+            />
 
             {/* Principais estabelecimentos */}
-            <div className="flex flex-col gap-3">
+            <div className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-3">
               <h3 className="text-sm font-medium text-zinc-400">
                 Principais estabelecimentos
               </h3>
@@ -474,7 +426,7 @@ export function MonthlySpendingDetailsScreen({
                   {topEstablishments.map((est) => (
                     <div
                       key={est.key}
-                      className="min-w-[132px] max-w-[144px] rounded-2xl bg-white/[0.04] border border-white/[0.08] p-3.5 flex flex-col items-center text-center gap-2 shrink-0"
+                      className="min-w-[132px] max-w-[144px] rounded-2xl liquid-glass-surface-subtle p-3.5 flex flex-col items-center text-center gap-2 shrink-0"
                     >
                       <TransactionIcon
                         title={est.title}
@@ -506,7 +458,7 @@ export function MonthlySpendingDetailsScreen({
             </div>
 
             {/* Principais gastos por categoria */}
-            <div className="flex flex-col gap-3">
+            <div className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-3">
               <h3 className="text-sm font-medium text-zinc-400">
                 Principais gastos por categoria
               </h3>
@@ -559,13 +511,11 @@ export function MonthlySpendingDetailsScreen({
                 onClose();
                 onOpenCategorySpending?.();
               }}
-              className="w-full py-3.5 rounded-full bg-white/[0.08] border border-white/[0.12] text-sm font-semibold text-white hover:bg-white/[0.14] transition-colors cursor-pointer mt-2"
+              className="w-full py-3.5 rounded-full liquid-glass-btn text-sm font-semibold text-white cursor-pointer"
             >
               Ver gastos por categoria
             </button>
           </div>
-        </div>
-      </div>
-    </Portal>
+    </OverlayScreenShell>
   );
 }

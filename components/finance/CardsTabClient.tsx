@@ -821,8 +821,8 @@ export function CardsTabClient({
 
       {/* MODAL DE ADICIONAR OU EDITAR CARTÃO COM BOTÕES ARREDONDADOS & LIQUID GLASS */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-200">
-          <div className="w-full max-w-md liquid-glass border border-white/20 rounded-[36px] p-6 shadow-2xl flex flex-col gap-4 max-h-[92vh] overflow-y-auto no-scrollbar relative bg-[#0e0f14]">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="w-full max-w-md liquid-glass-sheet rounded-[32px] p-6 shadow-2xl flex flex-col gap-4 max-h-[92vh] overflow-y-auto no-scrollbar relative">
             {/* Fechar Arredondado */}
             <button
               type="button"
@@ -1034,8 +1034,8 @@ export function CardsTabClient({
 
       {/* MODAL DE EXCLUSÃO ARREDONDADO */}
       {cardToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl animate-in fade-in duration-200">
-          <div className="w-full max-w-sm liquid-glass border border-rose-500/40 rounded-[36px] p-6 shadow-2xl flex flex-col gap-4 text-center bg-[#140e10]/90">
+        <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="w-full max-w-sm liquid-glass-sheet border border-rose-500/35 rounded-[32px] p-6 shadow-2xl flex flex-col gap-4 text-center">
             <div className="w-14 h-14 rounded-full bg-rose-500/20 text-rose-400 flex items-center justify-center mx-auto border border-rose-500/30 shadow-md">
               <Trash2 className="w-7 h-7 stroke-[2.2]" />
             </div>

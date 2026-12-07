@@ -1,8 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
-  ArrowLeft,
   Bike,
   Briefcase,
   Bus,
@@ -14,8 +13,6 @@ import {
   Coffee,
   CreditCard,
   Dumbbell,
-  Eye,
-  EyeOff,
   Fuel,
   Gamepad2,
   Gift,
@@ -40,7 +37,8 @@ import {
   ExtratoCategory,
   ExtratoTransaction,
 } from "@/types/finance";
-import { Portal } from "@/components/ui/Portal";
+import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 interface SpendingDetailsScreenProps {
   isOpen: boolean;
@@ -315,23 +313,6 @@ export function SpendingDetailsScreen({
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, onClose]);
-
   const handlePrevMonth = () => {
     setSelectedCategoryId(null);
     if (selectedMonthIdx === 0) {
@@ -553,66 +534,40 @@ export function SpendingDetailsScreen({
     });
   }, [groupItems, totalSpent]);
 
-  if (!isOpen) return null;
-
   const monthLabel = `${MONTH_NAMES[selectedMonthIdx]} ${selectedYear}`;
 
   return (
-    <Portal>
-      <div
-        className="fixed inset-0 z-[100] flex justify-center bg-black/85 backdrop-blur-sm animate-in fade-in duration-200"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Detalhes de gastos do mês"
-      >
-        <div className="w-full max-w-full sm:max-w-[440px] md:max-w-[460px] h-full sm:h-[94vh] sm:my-auto sm:rounded-[40px] sm:border sm:border-zinc-800/80 bg-[#050507] text-white flex flex-col overflow-hidden relative shadow-2xl">
-          {/* Header */}
-          <header className="px-4 sm:px-5 pt-4 pb-3 flex items-center justify-between shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Voltar"
-              className="w-11 h-11 rounded-full bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-white hover:bg-white/[0.14] transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-
-            <div className="flex items-center gap-1 bg-white/[0.08] border border-white/[0.12] rounded-full px-2 py-1.5">
-              <button
-                type="button"
-                onClick={handlePrevMonth}
-                aria-label="Mês anterior"
-                className="p-1 text-zinc-400 hover:text-white transition-colors cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="text-sm font-semibold text-white px-2 min-w-[122px] text-center">
-                {monthLabel}
-              </span>
-              <button
-                type="button"
-                onClick={handleNextMonth}
-                aria-label="Próximo mês"
-                className="p-1 text-zinc-400 hover:text-white transition-colors cursor-pointer"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={onTogglePrivacy}
-              aria-label={isPrivacyHidden ? "Mostrar valores" : "Ocultar valores"}
-              className="w-11 h-11 rounded-full bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-white hover:bg-white/[0.14] transition-colors cursor-pointer"
-            >
-              {isPrivacyHidden ? (
-                <EyeOff className="w-5 h-5" />
-              ) : (
-                <Eye className="w-5 h-5" />
-              )}
-            </button>
-          </header>
-
+    <OverlayScreenShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="Detalhes de gastos do mês"
+      isPrivacyHidden={isPrivacyHidden}
+      onTogglePrivacy={onTogglePrivacy}
+      ambientVariant="aurora"
+      centerSlot={
+        <div className="flex items-center gap-1 liquid-glass-pill rounded-full px-2 py-1.5">
+          <button
+            type="button"
+            onClick={handlePrevMonth}
+            aria-label="Mês anterior"
+            className="p-1 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <span className="text-xs sm:text-sm font-semibold text-white px-2 min-w-[110px] text-center truncate">
+            {monthLabel}
+          </span>
+          <button
+            type="button"
+            onClick={handleNextMonth}
+            aria-label="Próximo mês"
+            className="p-1 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+      }
+    >
           {/* Scrollable Body */}
           <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-10 flex flex-col gap-5">
             {activeTab === "categorias" ? (
@@ -728,34 +683,19 @@ export function SpendingDetailsScreen({
             )}
 
             {/* Controle Segmentado: Categorias | Grupos */}
-            <div className="w-full p-1 rounded-full bg-white/[0.07] border border-white/[0.1] grid grid-cols-2 gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setActiveTab("categorias")}
-                className={`py-2.5 rounded-full text-sm transition-all cursor-pointer ${
-                  activeTab === "categorias"
-                    ? "bg-white text-black font-semibold shadow-sm"
-                    : "text-zinc-300 hover:text-white font-medium"
-                }`}
-              >
-                Categorias
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("grupos")}
-                className={`py-2.5 rounded-full text-sm transition-all cursor-pointer ${
-                  activeTab === "grupos"
-                    ? "bg-white text-black font-semibold shadow-sm"
-                    : "text-zinc-300 hover:text-white font-medium"
-                }`}
-              >
-                Grupos
-              </button>
-            </div>
+            <SegmentedControl
+              options={[
+                { value: "categorias", label: "Categorias" },
+                { value: "grupos", label: "Grupos" },
+              ]}
+              value={activeTab}
+              onChange={(tab) => setActiveTab(tab)}
+              className="shrink-0"
+            />
 
             {/* Lista Detalhada */}
             {activeTab === "categorias" ? (
-              <div className="flex flex-col gap-3 pt-1">
+              <div className="rounded-[28px] liquid-glass-card p-3 flex flex-col gap-1">
                 {categoryItems.length > 0 ? (
                   categoryItems.map((cat) => {
                     const isHighlighted = selectedCategoryId === cat.id;
@@ -820,7 +760,7 @@ export function SpendingDetailsScreen({
                     return (
                       <div
                         key={grp.id}
-                        className="rounded-2xl bg-white/[0.04] border border-white/[0.08] overflow-hidden"
+                        className="rounded-[28px] liquid-glass-card overflow-hidden"
                       >
                         <button
                           type="button"
@@ -923,8 +863,6 @@ export function SpendingDetailsScreen({
               </div>
             )}
           </div>
-        </div>
-      </div>
-    </Portal>
+    </OverlayScreenShell>
   );
 }

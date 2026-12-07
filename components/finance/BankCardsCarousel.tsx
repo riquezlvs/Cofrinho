@@ -74,13 +74,13 @@ export function BankCardsCarousel({
 }: BankCardsCarouselProps) {
   const [activeSlide, setActiveSlide] = useState(0);
 
-  const activeCard = creditCard || cards?.[0] || {
-    cardName: "Santander",
-    spent: totalInvoices,
-    limit: 6000.0,
-    percentage: 0,
-    closingDays: 14,
-  };
+  const hasCards = Boolean(cards && cards.length > 0);
+  const activeCard = hasCards
+    ? cards!.find((c) => c.isDefault) || cards![0]
+    : creditCard && creditCard.id && creditCard.cardName
+    ? creditCard
+    : null;
+  const currentSlide = activeCard ? activeSlide : 0;
 
   const formatCurrency = (val: number) =>
     val.toLocaleString("pt-BR", {
@@ -95,7 +95,7 @@ export function BankCardsCarousel({
         {/* Subtle glass reflection highlight */}
         <div className="absolute -top-16 -right-16 w-44 h-44 bg-white/[0.06] rounded-full blur-3xl pointer-events-none" />
 
-        {activeSlide === 0 ? (
+        {currentSlide === 0 || !activeCard ? (
           <>
             {/* Top Centered Action: + Conectar bancos (exibido apenas se não houver nenhum cartão cadastrado) */}
             {(!cards || cards.length === 0) && (
@@ -120,10 +120,16 @@ export function BankCardsCarousel({
                 <span className="text-xs font-semibold text-zinc-400 tracking-tight group-hover/inv:text-zinc-200 transition-colors">
                   Total em faturas
                 </span>
-                <span className="text-[11px] text-zinc-300 font-semibold flex items-center gap-2 px-2.5 py-1 rounded-full liquid-glass border border-white/10">
-                  <BankCardIcon cardName={activeCard.cardName} size={16} />
-                  <span>{activeCard.cardName} • Fecha em {activeCard.closingDays}d</span>
-                </span>
+                {activeCard ? (
+                  <span className="text-[11px] text-zinc-300 font-semibold flex items-center gap-2 px-2.5 py-1 rounded-full liquid-glass border border-white/10">
+                    <BankCardIcon cardName={activeCard.cardName} size={16} />
+                    <span>{activeCard.cardName} • Fecha em {activeCard.closingDays}d</span>
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-zinc-400 font-medium px-2.5 py-1 rounded-full liquid-glass border border-white/10">
+                    Sem cartões cadastrados
+                  </span>
+                )}
               </div>
               <span
                 className={`text-3xl font-black tracking-tight text-white mt-1 ${
@@ -184,24 +190,26 @@ export function BankCardsCarousel({
         )}
 
         {/* Pagination Dots with demarkation line above */}
-        <div className="w-full flex justify-center items-center gap-2 pt-3 border-t border-white/[0.06]">
-          <button
-            type="button"
-            aria-label="Slide 1"
-            onClick={() => setActiveSlide(0)}
-            className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
-              activeSlide === 0 ? "w-7 bg-lime-400 shadow-[0_0_10px_rgba(204,255,0,0.5)]" : "w-2 bg-white/30"
-            }`}
-          />
-          <button
-            type="button"
-            aria-label="Slide 2"
-            onClick={() => setActiveSlide(1)}
-            className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
-              activeSlide === 1 ? "w-7 bg-lime-400 shadow-[0_0_10px_rgba(204,255,0,0.5)]" : "w-2 bg-white/30"
-            }`}
-          />
-        </div>
+        {activeCard && (
+          <div className="w-full flex justify-center items-center gap-2 pt-3 border-t border-white/[0.06]">
+            <button
+              type="button"
+              aria-label="Slide 1"
+              onClick={() => setActiveSlide(0)}
+              className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
+                currentSlide === 0 ? "w-7 bg-lime-400 shadow-[0_0_10px_rgba(204,255,0,0.5)]" : "w-2 bg-white/30"
+              }`}
+            />
+            <button
+              type="button"
+              aria-label="Slide 2"
+              onClick={() => setActiveSlide(1)}
+              className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
+                currentSlide === 1 ? "w-7 bg-lime-400 shadow-[0_0_10px_rgba(204,255,0,0.5)]" : "w-2 bg-white/30"
+              }`}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

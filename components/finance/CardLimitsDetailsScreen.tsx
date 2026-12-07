@@ -1,13 +1,10 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
-  ArrowLeft,
   Calendar,
   Clock,
   CreditCard,
-  Eye,
-  EyeOff,
   List,
 } from "lucide-react";
 import {
@@ -15,7 +12,8 @@ import {
   ExtratoTransaction,
   InstallmentSummary,
 } from "@/types/finance";
-import { Portal } from "@/components/ui/Portal";
+import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { TransactionIcon } from "@/components/finance/TransactionIcon";
 import { detectBrand, getGoogleFaviconUrl } from "@/lib/brands";
 import { doesTransactionBelongToCycle, getBillingCycleByOffset } from "@/lib/billingCycle";
@@ -31,6 +29,7 @@ interface CardLimitsDetailsScreenProps {
   allTransactions?: ExtratoTransaction[];
   isPrivacyHidden: boolean;
   onTogglePrivacy: () => void;
+  onSelectTransaction?: (txId: string) => void;
 }
 
 function formatCurrency(val: number): string {
@@ -87,6 +86,7 @@ export function CardLimitsDetailsScreen({
   allTransactions = [],
   isPrivacyHidden,
   onTogglePrivacy,
+  onSelectTransaction,
 }: CardLimitsDetailsScreenProps) {
   const [activeTab, setActiveTab] = useState<CardLimitsTab>(initialTab);
   const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
@@ -94,21 +94,6 @@ export function CardLimitsDetailsScreen({
   const [selectedInvoiceMonthIdx, setSelectedInvoiceMonthIdx] = useState<number>(7);
   const [selectedParcelMonthIdx, setSelectedParcelMonthIdx] = useState<number>(0);
   const [selectedCardId, setSelectedCardId] = useState<string>("all");
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, onClose]);
 
   const cardsWithLimits = useMemo(
     () => cards.filter((c) => Number(c.limit || 0) > 0),
@@ -381,71 +366,43 @@ export function CardLimitsDetailsScreen({
     }));
   }, [allTransactions, cards, selectedCardId, totalSpent]);
 
-  if (!isOpen) return null;
-
   return (
-    <Portal>
-      <div
-        className="fixed inset-0 z-[100] flex justify-center bg-black/85 backdrop-blur-sm animate-in fade-in duration-200"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Faturas, parcelas e limites"
-      >
-        <div className="w-full max-w-full sm:max-w-[440px] md:max-w-[460px] h-full sm:h-[94vh] sm:my-auto sm:rounded-[40px] sm:border sm:border-zinc-800/80 bg-[#050507] text-white flex flex-col overflow-hidden relative shadow-2xl">
-          {/* Header */}
-          <header className="px-4 sm:px-5 pt-4 pb-3 flex items-center justify-between shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Voltar"
-              className="w-11 h-11 rounded-full bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-white hover:bg-white/[0.14] transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={onTogglePrivacy}
-                aria-label={isPrivacyHidden ? "Mostrar valores" : "Ocultar valores"}
-                className="w-11 h-11 rounded-full bg-white/[0.08] border border-white/[0.12] flex items-center justify-center text-white hover:bg-white/[0.14] transition-colors cursor-pointer"
-              >
-                {isPrivacyHidden ? (
-                  <EyeOff className="w-5 h-5" />
-                ) : (
-                  <Eye className="w-5 h-5" />
-                )}
-              </button>
-
-              <div className="flex items-center p-1 rounded-full bg-white/[0.08] border border-white/[0.12]">
-                <button
-                  type="button"
-                  onClick={() => setViewMode("list")}
-                  aria-label="Visualização em lista"
-                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                    viewMode === "list"
-                      ? "bg-white/[0.16] text-white"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  <List className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode("calendar")}
-                  aria-label="Visualização em calendário"
-                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                    viewMode === "calendar"
-                      ? "bg-white/[0.16] text-white"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  <Calendar className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </header>
-
+    <OverlayScreenShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="Faturas, parcelas e limites"
+      isPrivacyHidden={isPrivacyHidden}
+      onTogglePrivacy={onTogglePrivacy}
+      ambientVariant="aurora"
+      rightSlot={
+        <div className="flex items-center p-1 rounded-full liquid-glass">
+          <button
+            type="button"
+            onClick={() => setViewMode("list")}
+            aria-label="Visualização em lista"
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              viewMode === "list"
+                ? "bg-white text-black shadow-sm"
+                : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            <List className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("calendar")}
+            aria-label="Visualização em calendário"
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              viewMode === "calendar"
+                ? "bg-white text-black shadow-sm"
+                : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            <Calendar className="w-4 h-4" />
+          </button>
+        </div>
+      }
+    >
           {viewMode === "calendar" ? (
             <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-10 flex flex-col gap-4">
               {(() => {
@@ -492,27 +449,14 @@ export function CardLimitsDetailsScreen({
                     </h2>
 
                     {/* Segmented Control: Mensal | Diária */}
-                    <div className="w-full p-1 rounded-full bg-white/[0.07] border border-white/[0.1] grid grid-cols-2 gap-1">
-                      {(
-                        [
-                          { id: "mensal", label: "Mensal" },
-                          { id: "diaria", label: "Diária" },
-                        ] as const
-                      ).map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => setCalendarMode(m.id)}
-                          className={`py-2.5 rounded-full text-sm transition-all cursor-pointer ${
-                            calendarMode === m.id
-                              ? "bg-white text-black font-semibold shadow-sm"
-                              : "text-zinc-300 hover:text-white font-medium"
-                          }`}
-                        >
-                          {m.label}
-                        </button>
-                      ))}
-                    </div>
+                    <SegmentedControl
+                      options={[
+                        { value: "mensal", label: "Mensal" },
+                        { value: "diaria", label: "Diária" },
+                      ]}
+                      value={calendarMode}
+                      onChange={(mode) => setCalendarMode(mode)}
+                    />
 
                     {/* Cabeçalho dos dias da semana */}
                     <div className="grid grid-cols-7 gap-1.5 pt-2 text-center">
@@ -534,7 +478,7 @@ export function CardLimitsDetailsScreen({
                         return (
                           <div
                             key={day}
-                            className="min-h-[68px] rounded-xl bg-white/[0.06] border border-white/[0.08] p-1.5 flex flex-col justify-between"
+                            className="min-h-[68px] rounded-xl liquid-glass-surface-subtle p-1.5 flex flex-col justify-between"
                           >
                             <span className="text-xs font-medium text-zinc-300">
                               {day}
@@ -561,28 +505,15 @@ export function CardLimitsDetailsScreen({
             <>
               {/* Segmented Control: Faturas | Parcelas | Limites */}
           <div className="px-4 sm:px-5 pb-4 shrink-0">
-            <div className="w-full p-1 rounded-full bg-white/[0.07] border border-white/[0.1] grid grid-cols-3 gap-1">
-              {(
-                [
-                  { id: "faturas", label: "Faturas" },
-                  { id: "parcelas", label: "Parcelas" },
-                  { id: "limites", label: "Limites" },
-                ] as { id: CardLimitsTab; label: string }[]
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`py-2.5 rounded-full text-sm transition-all cursor-pointer ${
-                    activeTab === tab.id
-                      ? "bg-white text-black font-semibold shadow-sm"
-                      : "text-zinc-300 hover:text-white font-medium"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              options={[
+                { value: "faturas", label: "Faturas" },
+                { value: "parcelas", label: "Parcelas" },
+                { value: "limites", label: "Limites" },
+              ]}
+              value={activeTab}
+              onChange={(tab) => setActiveTab(tab)}
+            />
           </div>
 
           {/* Scrollable Content */}
@@ -599,7 +530,7 @@ export function CardLimitsDetailsScreen({
                 ) : (
                   <>
                     {/* Resumo Geral de Limite */}
-                    <div className="rounded-[24px] bg-white/[0.04] border border-white/[0.08] p-4 flex flex-col gap-3">
+                    <div className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-3">
                       <div className="flex items-center justify-between">
                         <div>
                           <span className="text-xs font-medium text-zinc-400">
@@ -646,7 +577,7 @@ export function CardLimitsDetailsScreen({
                         return (
                           <div
                             key={card.id || `${card.cardName}-${idx}`}
-                            className="rounded-[22px] bg-white/[0.04] border border-white/[0.08] p-4 flex flex-col gap-3"
+                            className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-3"
                           >
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-3 min-w-0">
@@ -847,7 +778,18 @@ export function CardLimitsDetailsScreen({
                       {creditTransactions.map((tx) => (
                         <div
                           key={tx.id}
-                          className="flex items-center justify-between px-2 py-2 rounded-2xl hover:bg-white/[0.03]"
+                          onClick={() => onSelectTransaction?.(tx.id)}
+                          role={onSelectTransaction ? "button" : undefined}
+                          tabIndex={onSelectTransaction ? 0 : undefined}
+                          onKeyDown={(e) => {
+                            if (onSelectTransaction && (e.key === "Enter" || e.key === " ")) {
+                              e.preventDefault();
+                              onSelectTransaction(tx.id);
+                            }
+                          }}
+                          className={`flex items-center justify-between px-3 py-2.5 rounded-2xl liquid-glass-surface-subtle hover:bg-white/[0.08] transition-colors ${
+                            onSelectTransaction ? "cursor-pointer active:scale-[0.99]" : ""
+                          }`}
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <TransactionIcon
@@ -1030,7 +972,18 @@ export function CardLimitsDetailsScreen({
                           return (
                             <div
                               key={tx.id}
-                              className="flex items-center justify-between px-2 py-2 rounded-2xl hover:bg-white/[0.03]"
+                              onClick={() => onSelectTransaction?.(tx.id)}
+                              role={onSelectTransaction ? "button" : undefined}
+                              tabIndex={onSelectTransaction ? 0 : undefined}
+                              onKeyDown={(e) => {
+                                if (onSelectTransaction && (e.key === "Enter" || e.key === " ")) {
+                                  e.preventDefault();
+                                  onSelectTransaction(tx.id);
+                                }
+                              }}
+                              className={`flex items-center justify-between px-3 py-2.5 rounded-2xl liquid-glass-surface-subtle hover:bg-white/[0.08] transition-colors ${
+                                onSelectTransaction ? "cursor-pointer active:scale-[0.99]" : ""
+                              }`}
                             >
                               <div className="flex items-center gap-3 min-w-0">
                                 <TransactionIcon
@@ -1069,8 +1022,6 @@ export function CardLimitsDetailsScreen({
           </div>
             </>
           )}
-        </div>
-      </div>
-    </Portal>
+    </OverlayScreenShell>
   );
 }

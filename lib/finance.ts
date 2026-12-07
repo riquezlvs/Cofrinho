@@ -1,4 +1,23 @@
-import { createAdminClient } from "@/lib/supabase/server";
+import "server-only";
+
+import { z } from "zod";
+import { AuthError, requireAuth } from "@/lib/auth/session";
+import {
+  extractRequestContext,
+  getOrCreateSecuritySettings,
+  recordSecurityEvent,
+} from "@/lib/security/audit";
+import { penalizeIp } from "@/lib/security/rateLimit";
+import {
+  accountCreateSchema,
+  creditCardCreateSchema,
+  creditCardUpdateSchema,
+  detectInjectionAttempt,
+  personCreateSchema,
+  transactionCreateSchema,
+  transactionUpdateSchema,
+  uuidSchema,
+} from "@/lib/security/validation";
 import {
   AccountSummary,
   CashFlowSummary,
@@ -22,23 +41,56 @@ import { doesTransactionBelongToCycle, getBillingCycleByOffset } from "@/lib/bil
 export type { DashboardData, ExtratoData, ExtratoTransaction, Person, InstallmentScheduleItem, TransactionSplit };
 export { addMonths };
 
-export async function getDashboardData(): Promise<DashboardData> {
-  const supabase = createAdminClient();
-
-  // 1. Obter usuário (prioriza o primeiro usuário cadastrado ou João)
-  const { data: usersData } = await supabase.auth.admin.listUsers();
-  const user = usersData?.users?.[0];
-  const userId = user?.id;
-
-  const userName =
-    user?.user_metadata?.full_name ||
-    user?.user_metadata?.name ||
-    user?.email?.split("@")[0] ||
-    "João";
-
-  if (!userId) {
-    throw new Error("Nenhum usuário encontrado no banco de dados.");
+function getUserDisplayName(user: {
+  user_metadata?: Record<string, unknown>;
+  email?: string | null;
+}): string {
+  const fullName = user.user_metadata?.full_name;
+  if (typeof fullName === "string" && fullName.trim()) {
+    return fullName.trim();
   }
+  const name = user.user_metadata?.name;
+  if (typeof name === "string" && name.trim()) {
+    return name.trim();
+  }
+  return user.email?.split("@")[0] || "Usuário";
+}
+
+async function reportInjectionAttempt(
+  userId: string | null,
+  userEmail: string | null | undefined,
+  actionName: string,
+  detection: { reason?: string; field?: string }
+): Promise<void> {
+  try {
+    const ctx = await extractRequestContext();
+    await Promise.all([
+      recordSecurityEvent({
+        userId,
+        userEmail: userEmail ?? null,
+        category: "suspicious_activity",
+        eventType: "sqli_attempt",
+        severity: "critical",
+        title: "Tentativa de injeção bloqueada",
+        summary: `Padrão suspeito detectado em ${actionName} (${detection.field || "root"}): ${detection.reason || "padrão inválido"}.`,
+        details: {
+          action: actionName,
+          field: detection.field ?? "root",
+          reason: detection.reason ?? "invalid_pattern",
+        },
+        forceEmail: true,
+      }),
+      penalizeIp(ctx.ipHash),
+    ]);
+  } catch (err) {
+    console.error("[Cofrinho Security] Falha ao registrar tentativa de injeção:", err);
+  }
+}
+
+export async function getDashboardData(): Promise<DashboardData> {
+  const { supabase, user } = await requireAuth();
+  const userId = user.id;
+  const userName = getUserDisplayName(user);
 
   // 2. Buscar Contas, Cartões, Categorias e Transações em paralelo no Supabase
   const [accountsRes, cardsRes, categoriesRes, transactionsRes] = await Promise.all([
@@ -204,16 +256,15 @@ export async function getDashboardData(): Promise<DashboardData> {
   const defaultCard: CreditCardSummary =
     creditCards.find((c) => rawCards.find((rc) => rc.id === c.id)?.is_default) ||
     creditCards[0] || {
-      id: "santander",
-      cardName: "Santander",
+      id: "",
+      cardName: "",
       spent: 0,
-      limit: 6000.0,
+      limit: 0,
       percentage: 0,
-      closingDays: 14,
-      closingDay: 24,
-      dueDay: 1,
-      isDefault: true,
-      color: "#ec0000",
+      closingDays: 0,
+      closingDay: 0,
+      dueDay: 0,
+      isDefault: false,
     };
 
   const totalInvoices = creditCards.reduce((sum, c) => sum + c.spent, 0);
@@ -453,7 +504,7 @@ export async function getDashboardData(): Promise<DashboardData> {
   const activeGroups = new Set(
     pendingInstallments.map((t) => t.installment_group_id || t.description)
   );
-  const activeCount = activeGroups.size || 1;
+  const activeCount = activeGroups.size;
 
   const nextMonth = currentMonthIndex === 11 ? 0 : currentMonthIndex + 1;
   const nextYear = currentMonthIndex === 11 ? currentYear + 1 : currentYear;
@@ -467,10 +518,9 @@ export async function getDashboardData(): Promise<DashboardData> {
   );
 
   const installments: InstallmentSummary = {
-    totalRemaining:
-      totalInstallmentsRemaining > 0 ? totalInstallmentsRemaining : 2190.03,
+    totalRemaining: totalInstallmentsRemaining,
     activeCount,
-    nextBillAmount: nextBillAmount > 0 ? nextBillAmount : 1326.76,
+    nextBillAmount,
   };
 
   // 10. Cálculo Safe to Spend (Saldo Livre Real conforme ESCOPO.MD)
@@ -482,8 +532,10 @@ export async function getDashboardData(): Promise<DashboardData> {
   const calculatedSafeToSpend =
     liquidAccountBalance + totalIncome - totalMonthExpenses;
 
-  const finalSafeToSpend =
-    calculatedSafeToSpend > 0 ? calculatedSafeToSpend : 3840.5;
+  const finalSafeToSpend = Math.max(
+    0,
+    Number(calculatedSafeToSpend.toFixed(2))
+  );
 
   const dailyFree = Number((finalSafeToSpend / remainingDays).toFixed(2));
 
@@ -593,21 +645,9 @@ export async function getDashboardData(): Promise<DashboardData> {
 }
 
 export async function getExtratoData(): Promise<ExtratoData> {
-  const supabase = createAdminClient();
-
-  const { data: usersData } = await supabase.auth.admin.listUsers();
-  const user = usersData?.users?.[0];
-  const userId = user?.id;
-
-  const userName =
-    user?.user_metadata?.full_name ||
-    user?.user_metadata?.name ||
-    user?.email?.split("@")[0] ||
-    "João";
-
-  if (!userId) {
-    throw new Error("Nenhum usuário encontrado no banco de dados.");
-  }
+  const { supabase, user } = await requireAuth();
+  const userId = user.id;
+  const userName = getUserDisplayName(user);
 
   const [txRes, catRes, accRes, cardsRes, peopleRes, splitsRes] = await Promise.all([
     supabase
@@ -627,26 +667,8 @@ export async function getExtratoData(): Promise<ExtratoData> {
   const rawCategories = catRes.data || [];
   const rawAccounts = accRes.data || [];
   const rawCards = cardsRes.data || [];
-  let rawPeople = peopleRes.data || [];
+  const rawPeople = peopleRes.data || [];
   const rawSplits = splitsRes?.data || [];
-
-  if (rawPeople.length === 0) {
-    try {
-      const { data: seeded } = await supabase
-        .from("people")
-        .insert([
-          { user_id: userId, name: "Mariana Silva", pix_key: "mariana@pix.com" },
-          { user_id: userId, name: "Carlos Eduardo", phone: "(11) 98765-4321" },
-          { user_id: userId, name: "Lucas Mendes", pix_key: "lucas@email.com" },
-        ])
-        .select();
-      if (seeded && seeded.length > 0) {
-        rawPeople = seeded;
-      }
-    } catch (e) {
-      console.warn("Could not seed people:", e);
-    }
-  }
 
   const defaultCategories = [
     { id: "cat-1", name: "Alimentação", type: "expense", color: "#ccff00", icon: "cart" },
@@ -671,17 +693,11 @@ export async function getExtratoData(): Promise<ExtratoData> {
         }))
       : defaultCategories;
 
-  const accounts =
-    rawAccounts.length > 0
-      ? rawAccounts.map((a) => ({
-          id: a.id,
-          name: a.name,
-          type: a.type,
-        }))
-      : [
-          { id: "acc-nubank", name: "Conta Nubank", type: "checking" },
-          { id: "acc-vr", name: "Vale Refeição (VR)", type: "vr" },
-        ];
+  const accounts = rawAccounts.map((a) => ({
+    id: a.id,
+    name: a.name,
+    type: a.type,
+  }));
 
   const creditCards =
     rawCards.length > 0
@@ -1000,20 +1016,13 @@ export async function getExtratoData(): Promise<ExtratoData> {
     (a, b) => new Date(b.transactionDate).getTime() - new Date(a.transactionDate).getTime()
   );
 
-  const people: Person[] =
-    rawPeople.length > 0
-      ? rawPeople.map((p) => ({
-          id: p.id,
-          name: p.name,
-          pixKey: p.pix_key || undefined,
-          phone: p.phone || undefined,
-          avatarUrl: p.avatar_url || undefined,
-        }))
-      : [
-          { id: "p-1", name: "Mariana", pixKey: "mariana@pix.com" },
-          { id: "p-2", name: "Carlos", phone: "(11) 98765-4321" },
-          { id: "p-3", name: "Lucas", pixKey: "lucas@email.com" },
-        ];
+  const people: Person[] = rawPeople.map((p) => ({
+    id: p.id,
+    name: p.name,
+    pixKey: p.pix_key || undefined,
+    phone: p.phone || undefined,
+    avatarUrl: p.avatar_url || undefined,
+  }));
 
   return {
     userName,
@@ -1031,29 +1040,40 @@ export async function createPerson(payload: {
   phone?: string;
 }): Promise<{ success: boolean; data?: Person; error?: string }> {
   try {
-    const supabase = createAdminClient();
-    const { data: usersData } = await supabase.auth.admin.listUsers();
-    const user = usersData?.users?.[0];
-    const userId = user?.id;
+    const { supabase, user } = await requireAuth();
 
-    if (!userId) {
-      return { success: false, error: "Nenhum usuário encontrado." };
+    const injection = detectInjectionAttempt(payload);
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "createPerson", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const parsed = personCreateSchema.safeParse({
+      name: payload?.name,
+      pixKey: payload?.pixKey || undefined,
+      phone: payload?.phone || undefined,
+    });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Dados inválidos para cadastro de pessoa.",
+      };
     }
 
     const { data, error } = await supabase
       .from("people")
       .insert({
-        user_id: userId,
-        name: payload.name.trim(),
-        pix_key: payload.pixKey?.trim() || null,
-        phone: payload.phone?.trim() || null,
+        user_id: user.id,
+        name: parsed.data.name,
+        pix_key: parsed.data.pixKey || null,
+        phone: parsed.data.phone || null,
       })
       .select()
       .single();
 
-    if (error) {
+    if (error || !data) {
       console.error("Erro ao cadastrar pessoa no Supabase:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: "Não foi possível cadastrar a pessoa." };
     }
 
     return {
@@ -1066,9 +1086,85 @@ export async function createPerson(payload: {
       },
     };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Erro desconhecido";
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
     console.error("Erro interno ao criar pessoa:", err);
-    return { success: false, error: message };
+    return { success: false, error: "Erro interno ao cadastrar pessoa." };
+  }
+}
+
+export async function deletePerson(
+  personId: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { supabase, user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ personId });
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "deletePerson", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const idParsed = uuidSchema.safeParse(personId);
+    if (!idParsed.success) {
+      return { success: false, error: "Identificador de pessoa inválido." };
+    }
+
+    const { data: existing, error: fetchError } = await supabase
+      .from("people")
+      .select("id, name")
+      .eq("id", idParsed.data)
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (fetchError || !existing) {
+      return { success: false, error: "Pessoa não encontrada." };
+    }
+
+    const { error: splitsErr } = await supabase
+      .from("splits")
+      .delete()
+      .eq("person_id", idParsed.data)
+      .eq("user_id", user.id);
+
+    if (splitsErr) {
+      console.error("Erro ao remover rateios da pessoa:", splitsErr);
+      return { success: false, error: "Não foi possível remover os rateios vinculados." };
+    }
+
+    const { error } = await supabase
+      .from("people")
+      .delete()
+      .eq("id", idParsed.data)
+      .eq("user_id", user.id);
+
+    if (error) {
+      console.error("Erro ao excluir pessoa no Supabase:", error);
+      return { success: false, error: "Não foi possível excluir a pessoa." };
+    }
+
+    await recordSecurityEvent({
+      userId: user.id,
+      userEmail: user.email ?? null,
+      category: "destructive",
+      eventType: "person_deleted",
+      severity: "info",
+      title: "Contato removido de Pessoas",
+      summary: `O contato "${existing.name}" foi excluído da sua lista de Pessoas.`,
+      details: {
+        personId: idParsed.data,
+        name: existing.name,
+      },
+    });
+
+    return { success: true };
+  } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro interno ao excluir pessoa:", err);
+    return { success: false, error: "Erro interno ao excluir pessoa." };
   }
 }
 
@@ -1107,55 +1203,122 @@ export async function createTransaction(payload: {
   error?: string;
 }> {
   try {
-    const supabase = createAdminClient();
-    const { data: usersData } = await supabase.auth.admin.listUsers();
-    const user = usersData?.users?.[0];
-    const userId = user?.id;
+    const { supabase, user } = await requireAuth();
 
-    if (!userId) {
-      return { success: false, error: "Nenhum usuário encontrado." };
+    const injection = detectInjectionAttempt(payload);
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "createTransaction", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
     }
 
+    const rawDateStr =
+      typeof payload?.transactionDate === "string" ? payload.transactionDate.trim() : "";
+    const hasTime = rawDateStr.includes("T");
+    const dateOnly = hasTime ? rawDateStr.split("T")[0] : rawDateStr;
+    const rawTimePart = hasTime ? rawDateStr.split("T")[1] : undefined;
+    if (hasTime && rawTimePart && !/^\d{2}:\d{2}(?::\d{2})?$/.test(rawTimePart)) {
+      return { success: false, error: "Horário da transação inválido." };
+    }
+    const timePart = rawTimePart ? rawTimePart.slice(0, 5) : undefined;
+
+    const normalizedInput = {
+      ...payload,
+      transactionDate: dateOnly,
+      categoryId:
+        !payload?.categoryId ||
+        payload.categoryId.startsWith("cat-") ||
+        payload.categoryId.startsWith("sub-")
+          ? undefined
+          : payload.categoryId,
+      accountId:
+        !payload?.accountId || payload.accountId.startsWith("acc-")
+          ? undefined
+          : payload.accountId,
+      creditCardId:
+        !payload?.creditCardId || payload.creditCardId.startsWith("card-")
+          ? undefined
+          : payload.creditCardId,
+      incomeType: payload?.incomeType?.trim() ? payload.incomeType : undefined,
+      split:
+        payload?.split && !payload.split.personId?.startsWith("p-")
+          ? payload.split
+          : undefined,
+      splits: Array.isArray(payload?.splits)
+        ? payload.splits.filter((sp) => !sp?.personId?.startsWith("p-"))
+        : undefined,
+    };
+
+    const parsed = transactionCreateSchema.safeParse(normalizedInput);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Dados da transação inválidos.",
+      };
+    }
+
+    const input = parsed.data;
     const tags: string[] = [];
-    if (payload.incomeType) {
-      tags.push(`#${payload.incomeType.toLowerCase().replace(/\s+/g, "_")}`);
+    if (input.incomeType) {
+      tags.push(`#${input.incomeType.toLowerCase().replace(/\s+/g, "_")}`);
     }
-    if (payload.fixedRule) {
-      tags.push(`#recorrencia_dia_${payload.fixedRule.dayOfMonth}`);
-      if (payload.fixedRule.adjustBusinessDay) {
-        tags.push(`#ajuste_${payload.fixedRule.shiftDirection}`);
+    if (input.fixedRule) {
+      tags.push(`#recorrencia_dia_${input.fixedRule.dayOfMonth}`);
+      if (input.fixedRule.adjustBusinessDay) {
+        tags.push(`#ajuste_${input.fixedRule.shiftDirection}`);
       }
     }
 
     let notesText: string | null = null;
-    if (payload.fixedRule) {
-      const adjText = payload.fixedRule.adjustBusinessDay
-        ? payload.fixedRule.shiftDirection === "anticipate"
+    if (input.fixedRule) {
+      const adjText = input.fixedRule.adjustBusinessDay
+        ? input.fixedRule.shiftDirection === "anticipate"
           ? "Antecipa para dia útil anterior"
           : "Posterga para próximo dia útil"
         : "Sem ajuste de dia útil";
-      notesText = `Recebimento fixo todo dia ${payload.fixedRule.dayOfMonth}. (${adjText})`;
+      notesText = `Recebimento fixo todo dia ${input.fixedRule.dayOfMonth}. (${adjText})`;
     }
 
-    const dateOnly = payload.transactionDate.includes("T")
-      ? payload.transactionDate.split("T")[0]
-      : payload.transactionDate;
-    const timePart = payload.transactionDate.includes("T")
-      ? payload.transactionDate.split("T")[1]?.slice(0, 5)
-      : undefined;
     if (timePart) {
       tags.push(`#hora_${timePart}`);
     }
 
     const totalInstallments =
-      payload.installmentTotal && payload.installmentTotal > 1
-        ? payload.installmentTotal
-        : 1;
+      input.installmentTotal && input.installmentTotal > 1 ? input.installmentTotal : 1;
+
+    const notifyLargeTransactionIfNeeded = async (createdId?: string) => {
+      try {
+        const settings = await getOrCreateSecuritySettings(user.id, user.email);
+        if (
+          settings.notify_on_large_transaction &&
+          input.amount > settings.large_transaction_threshold
+        ) {
+          await recordSecurityEvent({
+            userId: user.id,
+            userEmail: user.email,
+            category: "large_transaction",
+            eventType: "large_transaction_created",
+            severity: "warning",
+            title: "Transação de valor elevado registrada",
+            summary: `Transação "${input.description}" no valor de R$ ${input.amount.toFixed(2)} superou o limite configurado de R$ ${settings.large_transaction_threshold.toFixed(2)}.`,
+            details: {
+              transactionId: createdId ?? null,
+              amount: input.amount,
+              threshold: settings.large_transaction_threshold,
+              type: input.type,
+              paymentMethod: input.paymentMethod,
+              installmentTotal: totalInstallments,
+            },
+          });
+        }
+      } catch (auditErr) {
+        console.error("Erro ao auditar transação de valor elevado:", auditErr);
+      }
+    };
 
     // Se for compra parcelada (ex: 3x, 10x), insere todas as parcelas com suas respectivas datas de parcelamento
     if (totalInstallments > 1) {
       const installmentGroupId = crypto.randomUUID();
-      const parcelAmount = Number((payload.amount / totalInstallments).toFixed(2));
+      const parcelAmount = Number((input.amount / totalInstallments).toFixed(2));
       const today = new Date().toISOString().split("T")[0];
 
       // Monta cronograma
@@ -1178,25 +1341,16 @@ export async function createTransaction(payload: {
       for (let i = 1; i <= totalInstallments; i++) {
         const instDate = addMonths(dateOnly, i - 1);
         installmentRows.push({
-          user_id: userId,
-          description: payload.description,
+          user_id: user.id,
+          description: input.description,
           amount: parcelAmount,
-          type: payload.type,
-          payment_method: payload.paymentMethod,
+          type: input.type,
+          payment_method: input.paymentMethod,
           transaction_date: instDate,
-          category_id:
-            payload.categoryId && payload.categoryId.startsWith("cat-")
-              ? null
-              : payload.categoryId || null,
-          account_id:
-            payload.accountId && payload.accountId.startsWith("acc-")
-              ? null
-              : payload.accountId || null,
-          credit_card_id:
-            payload.creditCardId && payload.creditCardId.startsWith("card-")
-              ? null
-              : payload.creditCardId || null,
-          is_fixed: payload.isFixed || false,
+          category_id: input.categoryId || null,
+          account_id: input.accountId || null,
+          credit_card_id: input.creditCardId || null,
+          is_fixed: input.isFixed || false,
           tags: [...tags, `#parcela_${i}_de_${totalInstallments}`],
           notes: notesText,
           status: instDate <= today ? "paid" : "pending",
@@ -1213,17 +1367,17 @@ export async function createTransaction(payload: {
 
       if (insertError) {
         console.error("Erro ao inserir parcelas:", insertError);
-        return { success: false, error: insertError.message };
+        return { success: false, error: "Não foi possível registrar o parcelamento." };
       }
 
       // Splits para a primeira parcela
-      const allSplits = payload.splits || (payload.split ? [payload.split] : []);
+      const allSplits = input.splits || (input.split ? [input.split] : []);
       const firstTx = insertedList?.[0];
       for (const sp of allSplits) {
-        if (sp && firstTx?.id && !sp.personId.startsWith("p-")) {
+        if (sp && firstTx?.id) {
           try {
             await supabase.from("splits").insert({
-              user_id: userId,
+              user_id: user.id,
               transaction_id: firstTx.id,
               person_id: sp.personId,
               amount_owed: sp.amountOwed,
@@ -1236,6 +1390,8 @@ export async function createTransaction(payload: {
         }
       }
 
+      await notifyLargeTransactionIfNeeded(firstTx?.id);
+
       const allCreated: ExtratoTransaction[] = (insertedList || []).map((t) => {
         const p = (t.transaction_date || "").split("-");
         const formattedDate = p.length === 3 ? `${p[2]}/${p[1]}` : t.transaction_date;
@@ -1244,7 +1400,7 @@ export async function createTransaction(payload: {
           title: t.description,
           description: `${t.payment_method} • ${formattedDate}`,
           amount: Number(t.amount),
-          originalTotalAmount: payload.amount,
+          originalTotalAmount: input.amount,
           type: t.type,
           categoryName: t.category?.name || "Geral",
           categoryColor: t.category?.color || "#ccff00",
@@ -1271,16 +1427,16 @@ export async function createTransaction(payload: {
     const { data, error } = await supabase
       .from("transactions")
       .insert({
-        user_id: userId,
-        description: payload.description,
-        amount: payload.amount,
-        type: payload.type,
-        payment_method: payload.paymentMethod,
+        user_id: user.id,
+        description: input.description,
+        amount: input.amount,
+        type: input.type,
+        payment_method: input.paymentMethod,
         transaction_date: dateOnly,
-        category_id: payload.categoryId && payload.categoryId.startsWith("cat-") ? null : payload.categoryId || null,
-        account_id: payload.accountId && payload.accountId.startsWith("acc-") ? null : payload.accountId || null,
-        credit_card_id: payload.creditCardId && payload.creditCardId.startsWith("card-") ? null : payload.creditCardId || null,
-        is_fixed: payload.isFixed || false,
+        category_id: input.categoryId || null,
+        account_id: input.accountId || null,
+        credit_card_id: input.creditCardId || null,
+        is_fixed: input.isFixed || false,
         tags,
         notes: notesText,
         status: "paid",
@@ -1290,18 +1446,18 @@ export async function createTransaction(payload: {
       .select("*, category:categories(*)")
       .single();
 
-    if (error) {
+    if (error || !data) {
       console.error("Erro no Supabase ao inserir transação:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: "Não foi possível registrar a transação." };
     }
 
     // Se houver divisão de gasto (splits múltiplos ou único), insere na tabela splits
-    const allSplits = payload.splits || (payload.split ? [payload.split] : []);
+    const allSplits = input.splits || (input.split ? [input.split] : []);
     for (const sp of allSplits) {
-      if (sp && data?.id && !sp.personId.startsWith("p-")) {
+      if (sp && data?.id) {
         try {
           await supabase.from("splits").insert({
-            user_id: userId,
+            user_id: user.id,
             transaction_id: data.id,
             person_id: sp.personId,
             amount_owed: sp.amountOwed,
@@ -1313,6 +1469,8 @@ export async function createTransaction(payload: {
         }
       }
     }
+
+    await notifyLargeTransactionIfNeeded(data.id);
 
     return {
       success: true,
@@ -1334,9 +1492,11 @@ export async function createTransaction(payload: {
       },
     };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Erro desconhecido";
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
     console.error("Erro interno ao criar transação:", err);
-    return { success: false, error: message };
+    return { success: false, error: "Erro interno ao registrar transação." };
   }
 }
 
@@ -1345,54 +1505,105 @@ export async function deleteTransaction(
   scope: "single" | "all" = "single"
 ): Promise<{ success: boolean; error?: string }> {
   try {
+    const { supabase, user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ transactionId, scope });
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "deleteTransaction", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const scopeParsed = z.enum(["single", "all"]).safeParse(scope);
+    if (!scopeParsed.success) {
+      return { success: false, error: "Escopo de exclusão inválido." };
+    }
+
     const parcMatch = transactionId.match(/-parc-(\d+)$/);
     const virtualParcelNumber = parcMatch ? parseInt(parcMatch[1], 10) : null;
     const realTxId = transactionId.replace(/-parc-\d+$/, "");
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRegex.test(realTxId)) {
+    const idParsed = uuidSchema.safeParse(realTxId);
+    if (!idParsed.success) {
       return {
         success: false,
         error: "Transação local/demonstração não pode ser excluída do banco.",
       };
     }
 
-    const supabase = createAdminClient();
+    const validTxId = idParsed.data;
+    const validScope = scopeParsed.data;
+
     const { data: existingTx, error: fetchErr } = await supabase
       .from("transactions")
-      .select("id, installment_group_id, installment_number, installment_total, tags")
-      .eq("id", realTxId)
+      .select("id, description, amount, installment_group_id, installment_number, installment_total, tags")
+      .eq("id", validTxId)
+      .eq("user_id", user.id)
       .single();
 
     if (fetchErr || !existingTx) {
-      return { success: false, error: fetchErr?.message || "Transação não encontrada." };
+      return { success: false, error: "Transação não encontrada." };
     }
+
+    const auditTxDeletion = async (deletedCount?: number) => {
+      await recordSecurityEvent({
+        userId: user.id,
+        userEmail: user.email,
+        category: "destructive",
+        eventType: "transaction_deleted",
+        severity: validScope === "all" ? "warning" : "info",
+        title:
+          validScope === "all"
+            ? "Parcelamento completo excluído"
+            : "Transação excluída",
+        summary:
+          validScope === "all"
+            ? `Parcelamento "${existingTx.description}" foi removido (${deletedCount ?? 1} registros).`
+            : `Transação "${existingTx.description}" foi removida.`,
+        details: {
+          transactionId: validTxId,
+          scope: validScope,
+          amount: Number(existingTx.amount || 0),
+          deletedCount: deletedCount ?? 1,
+        },
+      });
+    };
 
     const totalInst = existingTx.installment_total || 1;
     const deletedInstNum = virtualParcelNumber ?? (existingTx.installment_number || 1);
 
-    if (scope === "all" && existingTx.installment_group_id) {
+    if (validScope === "all" && existingTx.installment_group_id) {
       const { data: groupRows } = await supabase
         .from("transactions")
         .select("id")
-        .eq("installment_group_id", existingTx.installment_group_id);
+        .eq("installment_group_id", existingTx.installment_group_id)
+        .eq("user_id", user.id);
       const ids = (groupRows || []).map((r) => r.id);
       if (ids.length > 0) {
-        await supabase.from("splits").delete().in("transaction_id", ids);
+        await supabase
+          .from("splits")
+          .delete()
+          .in("transaction_id", ids)
+          .eq("user_id", user.id);
       }
       const { error } = await supabase
         .from("transactions")
         .delete()
-        .eq("installment_group_id", existingTx.installment_group_id);
-      if (error) return { success: false, error: error.message };
+        .eq("installment_group_id", existingTx.installment_group_id)
+        .eq("user_id", user.id);
+      if (error) {
+        console.error("Erro ao excluir lote de transações:", error);
+        return { success: false, error: "Não foi possível excluir o parcelamento." };
+      }
+      await auditTxDeletion(ids.length || 1);
       return { success: true };
     }
 
-    if (scope === "single" && totalInst > 1) {
+    if (validScope === "single" && totalInst > 1) {
       if (existingTx.installment_group_id) {
         const { data: groupRows } = await supabase
           .from("transactions")
           .select("id, tags")
-          .eq("installment_group_id", existingTx.installment_group_id);
+          .eq("installment_group_id", existingTx.installment_group_id)
+          .eq("user_id", user.id);
         const rows = groupRows || [];
 
         // Se é uma parcela virtual (-parc-N) ou só resta 1 linha no banco para o grupo todo,
@@ -1405,34 +1616,67 @@ export async function deleteTransaction(
           }
           const excludedCount = currentTags.filter((tg) => tg.startsWith("#excl_parc_")).length;
           if (excludedCount >= totalInst) {
-            await supabase.from("splits").delete().eq("transaction_id", realTxId);
-            const { error } = await supabase.from("transactions").delete().eq("id", realTxId);
-            if (error) return { success: false, error: error.message };
+            await supabase
+              .from("splits")
+              .delete()
+              .eq("transaction_id", validTxId)
+              .eq("user_id", user.id);
+            const { error } = await supabase
+              .from("transactions")
+              .delete()
+              .eq("id", validTxId)
+              .eq("user_id", user.id);
+            if (error) {
+              console.error("Erro ao excluir transação:", error);
+              return { success: false, error: "Não foi possível excluir a transação." };
+            }
+            await auditTxDeletion(1);
             return { success: true };
           }
           const { error } = await supabase
             .from("transactions")
             .update({ tags: currentTags })
-            .eq("id", realTxId);
-          if (error) return { success: false, error: error.message };
+            .eq("id", validTxId)
+            .eq("user_id", user.id);
+          if (error) {
+            console.error("Erro ao marcar parcela excluída:", error);
+            return { success: false, error: "Não foi possível excluir a parcela." };
+          }
+          await auditTxDeletion(1);
           return { success: true };
         }
 
         // Múltiplas linhas no banco: apaga esta parcela e registra a exclusão nas restantes
         // para que, caso sobre apenas 1 linha, a parcela excluída não volte a ser expandida.
-        await supabase.from("splits").delete().eq("transaction_id", realTxId);
-        const { error: delErr } = await supabase.from("transactions").delete().eq("id", realTxId);
-        if (delErr) return { success: false, error: delErr.message };
+        await supabase
+          .from("splits")
+          .delete()
+          .eq("transaction_id", validTxId)
+          .eq("user_id", user.id);
+        const { error: delErr } = await supabase
+          .from("transactions")
+          .delete()
+          .eq("id", validTxId)
+          .eq("user_id", user.id);
+        if (delErr) {
+          console.error("Erro ao excluir parcela:", delErr);
+          return { success: false, error: "Não foi possível excluir a parcela." };
+        }
 
         const exclTag = `#excl_parc_${deletedInstNum}`;
         for (const rem of rows) {
-          if (rem.id === realTxId) continue;
+          if (rem.id === validTxId) continue;
           const remTags: string[] = Array.isArray(rem.tags) ? [...rem.tags] : [];
           if (!remTags.includes(exclTag)) {
             remTags.push(exclTag);
-            await supabase.from("transactions").update({ tags: remTags }).eq("id", rem.id);
+            await supabase
+              .from("transactions")
+              .update({ tags: remTags })
+              .eq("id", rem.id)
+              .eq("user_id", user.id);
           }
         }
+        await auditTxDeletion(1);
         return { success: true };
       }
 
@@ -1444,26 +1688,58 @@ export async function deleteTransaction(
       }
       const excludedCount = currentTags.filter((tg) => tg.startsWith("#excl_parc_")).length;
       if (excludedCount >= totalInst) {
-        await supabase.from("splits").delete().eq("transaction_id", realTxId);
-        const { error } = await supabase.from("transactions").delete().eq("id", realTxId);
-        if (error) return { success: false, error: error.message };
+        await supabase
+          .from("splits")
+          .delete()
+          .eq("transaction_id", validTxId)
+          .eq("user_id", user.id);
+        const { error } = await supabase
+          .from("transactions")
+          .delete()
+          .eq("id", validTxId)
+          .eq("user_id", user.id);
+        if (error) {
+          console.error("Erro ao excluir transação:", error);
+          return { success: false, error: "Não foi possível excluir a transação." };
+        }
+        await auditTxDeletion(1);
         return { success: true };
       }
       const { error } = await supabase
         .from("transactions")
         .update({ tags: currentTags })
-        .eq("id", realTxId);
-      if (error) return { success: false, error: error.message };
+        .eq("id", validTxId)
+        .eq("user_id", user.id);
+      if (error) {
+        console.error("Erro ao atualizar tags da parcela:", error);
+        return { success: false, error: "Não foi possível excluir a parcela." };
+      }
+      await auditTxDeletion(1);
       return { success: true };
     }
 
-    await supabase.from("splits").delete().eq("transaction_id", realTxId);
-    const { error } = await supabase.from("transactions").delete().eq("id", realTxId);
-    if (error) return { success: false, error: error.message };
+    await supabase
+      .from("splits")
+      .delete()
+      .eq("transaction_id", validTxId)
+      .eq("user_id", user.id);
+    const { error } = await supabase
+      .from("transactions")
+      .delete()
+      .eq("id", validTxId)
+      .eq("user_id", user.id);
+    if (error) {
+      console.error("Erro ao excluir transação:", error);
+      return { success: false, error: "Não foi possível excluir a transação." };
+    }
+    await auditTxDeletion(1);
     return { success: true };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Erro desconhecido";
-    return { success: false, error: message };
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro interno ao excluir transação:", err);
+    return { success: false, error: "Erro interno ao excluir transação." };
   }
 }
 
@@ -1486,71 +1762,125 @@ export async function updateTransaction(
   }
 ): Promise<{ success: boolean; error?: string }> {
   try {
+    const { supabase, user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ transactionId, updates });
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "updateTransaction", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
     const parcMatch = transactionId.match(/-parc-(\d+)$/);
     const editedParcelNumber = parcMatch ? parseInt(parcMatch[1], 10) : null;
     const realTxId = transactionId.replace(/-parc-\d+$/, "");
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!uuidRegex.test(realTxId)) {
+    const idParsed = uuidSchema.safeParse(realTxId);
+    if (!idParsed.success) {
       return {
         success: false,
         error: "Transação local/demonstração não pode ser persistida no banco.",
       };
     }
+    const validTxId = idParsed.data;
 
-    const supabase = createAdminClient();
-    const { data: existingTxMeta } = await supabase
+    const rawUpdateDate =
+      typeof updates?.transactionDate === "string" ? updates.transactionDate.trim() : undefined;
+    const updateHasTime = Boolean(rawUpdateDate && rawUpdateDate.includes("T"));
+    const updateDateOnly = rawUpdateDate
+      ? updateHasTime
+        ? rawUpdateDate.split("T")[0]
+        : rawUpdateDate
+      : undefined;
+    const updateRawTime = updateHasTime && rawUpdateDate ? rawUpdateDate.split("T")[1] : undefined;
+    if (updateHasTime && updateRawTime && !/^\d{2}:\d{2}(?::\d{2})?$/.test(updateRawTime)) {
+      return { success: false, error: "Horário da transação inválido." };
+    }
+
+    const normalizedUpdates = {
+      ...updates,
+      transactionDate: updateDateOnly,
+      categoryId:
+        updates?.categoryId === undefined
+          ? undefined
+          : !updates.categoryId ||
+            updates.categoryId.startsWith("cat-") ||
+            updates.categoryId.startsWith("sub-")
+          ? null
+          : updates.categoryId,
+      accountId:
+        updates?.accountId === undefined
+          ? undefined
+          : !updates.accountId || updates.accountId.startsWith("acc-")
+          ? null
+          : updates.accountId,
+      creditCardId:
+        updates?.creditCardId === undefined
+          ? undefined
+          : !updates.creditCardId || updates.creditCardId.startsWith("card-")
+          ? null
+          : updates.creditCardId,
+      splits: Array.isArray(updates?.splits)
+        ? updates.splits.filter((sp) => !sp?.personId?.startsWith("p-"))
+        : undefined,
+    };
+
+    const parsed = transactionUpdateSchema.safeParse(normalizedUpdates);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Dados de atualização inválidos.",
+      };
+    }
+    const validUpdates = parsed.data;
+
+    const { data: existingTxMeta, error: fetchErr } = await supabase
       .from("transactions")
       .select("tags, competence_date, installment_group_id, installment_number")
-      .eq("id", realTxId)
+      .eq("id", validTxId)
+      .eq("user_id", user.id)
       .single();
 
+    if (fetchErr || !existingTxMeta) {
+      return { success: false, error: "Transação não encontrada." };
+    }
+
     const payload: Record<string, unknown> = {};
-    if (updates.description !== undefined) payload.description = updates.description;
-    if (updates.amount !== undefined) payload.amount = updates.amount;
-    if (updates.categoryId !== undefined) payload.category_id = updates.categoryId;
-    if (updates.isFixed !== undefined) payload.is_fixed = updates.isFixed;
-    if (updates.paymentMethod !== undefined) payload.payment_method = updates.paymentMethod;
-    if (updates.accountId !== undefined) {
-      payload.account_id =
-        updates.accountId && !updates.accountId.startsWith("acc-") ? updates.accountId : null;
-    }
-    if (updates.creditCardId !== undefined) {
-      payload.credit_card_id =
-        updates.creditCardId && !updates.creditCardId.startsWith("card-")
-          ? updates.creditCardId
-          : null;
-    }
+    if (validUpdates.description !== undefined) payload.description = validUpdates.description;
+    if (validUpdates.amount !== undefined) payload.amount = validUpdates.amount;
+    if (validUpdates.categoryId !== undefined) payload.category_id = validUpdates.categoryId;
+    if (validUpdates.isFixed !== undefined) payload.is_fixed = validUpdates.isFixed;
+    if (validUpdates.paymentMethod !== undefined) payload.payment_method = validUpdates.paymentMethod;
+    if (validUpdates.accountId !== undefined) payload.account_id = validUpdates.accountId;
+    if (validUpdates.creditCardId !== undefined) payload.credit_card_id = validUpdates.creditCardId;
 
     let timeTagToSet: string | undefined;
     let editedDateOnly: string | undefined;
-    if (updates.transactionDate !== undefined) {
-      const rawDateOnly = updates.transactionDate.includes("T")
-        ? updates.transactionDate.split("T")[0]
-        : updates.transactionDate;
-      const currentInstNum = existingTxMeta?.installment_number || 1;
+    if (validUpdates.transactionDate !== undefined) {
+      const currentInstNum = existingTxMeta.installment_number || 1;
       const dateOnly =
         editedParcelNumber !== null
-          ? addMonths(rawDateOnly, currentInstNum - editedParcelNumber)
-          : rawDateOnly;
-      editedDateOnly = rawDateOnly;
+          ? addMonths(validUpdates.transactionDate, currentInstNum - editedParcelNumber)
+          : validUpdates.transactionDate;
+      editedDateOnly = validUpdates.transactionDate;
       payload.transaction_date = dateOnly;
-      if (existingTxMeta?.competence_date) {
+      if (existingTxMeta.competence_date) {
         payload.competence_date = `${dateOnly.slice(0, 7)}-01`;
       }
-      if (updates.transactionDate.includes("T")) {
-        const timePart = updates.transactionDate.split("T")[1]?.slice(0, 5);
+      if (updateHasTime && updateRawTime) {
+        const timePart = updateRawTime.slice(0, 5);
         if (timePart) timeTagToSet = `#hora_${timePart}`;
       }
     }
 
-    if (updates.installmentTotal !== undefined) payload.installment_total = updates.installmentTotal;
-    if (updates.isHidden !== undefined || timeTagToSet !== undefined) {
+    if (validUpdates.installmentTotal !== undefined) {
+      payload.installment_total = validUpdates.installmentTotal;
+    }
+    if (validUpdates.isHidden !== undefined || timeTagToSet !== undefined) {
       try {
-        let nextTags: string[] = Array.isArray(existingTxMeta?.tags)
+        let nextTags: string[] = Array.isArray(existingTxMeta.tags)
           ? [...existingTxMeta.tags]
           : [];
-        if (updates.isHidden !== undefined) {
-          if (updates.isHidden) {
+        if (validUpdates.isHidden !== undefined) {
+          if (validUpdates.isHidden) {
             if (!nextTags.includes("hidden")) {
               nextTags.push("hidden");
             }
@@ -1568,61 +1898,60 @@ export async function updateTransaction(
       }
     }
 
-    if (updates.splits !== undefined) {
-      const { data: usersData } = await supabase.auth.admin.listUsers();
-      const userId = usersData?.users?.[0]?.id;
+    if (validUpdates.splits !== undefined) {
       const { error: deleteSplitErr } = await supabase
         .from("splits")
         .delete()
-        .eq("transaction_id", realTxId);
+        .eq("transaction_id", validTxId)
+        .eq("user_id", user.id);
       if (deleteSplitErr) {
-        return { success: false, error: `Erro ao limpar rateio: ${deleteSplitErr.message}` };
+        console.error("Erro ao limpar rateio:", deleteSplitErr);
+        return { success: false, error: "Não foi possível atualizar o rateio da transação." };
       }
-      if (updates.splits.length > 0 && userId) {
-        const splitRows = updates.splits
-          .filter((sp) => sp.personId && !sp.personId.startsWith("p-"))
-          .map((sp) => ({
-            user_id: userId,
-            transaction_id: realTxId,
-            person_id: sp.personId,
-            amount_owed: sp.amountOwed,
-            direction: "receivable",
-            is_paid: sp.isPaid || false,
-          }));
-        if (splitRows.length > 0) {
-          const { error: insertSplitErr } = await supabase.from("splits").insert(splitRows);
-          if (insertSplitErr) {
-            return { success: false, error: `Erro ao salvar rateio: ${insertSplitErr.message}` };
-          }
+      if (validUpdates.splits.length > 0) {
+        const splitRows = validUpdates.splits.map((sp) => ({
+          user_id: user.id,
+          transaction_id: validTxId,
+          person_id: sp.personId,
+          amount_owed: sp.amountOwed,
+          direction: "receivable",
+          is_paid: sp.isPaid || false,
+        }));
+        const { error: insertSplitErr } = await supabase.from("splits").insert(splitRows);
+        if (insertSplitErr) {
+          console.error("Erro ao salvar rateio:", insertSplitErr);
+          return { success: false, error: "Não foi possível salvar o rateio da transação." };
         }
       }
     }
 
-    if (updates.applyToAllInstallments && existingTxMeta?.installment_group_id) {
+    if (validUpdates.applyToAllInstallments && existingTxMeta.installment_group_id) {
       try {
         const groupPayload: Record<string, unknown> = {};
-        if (updates.description !== undefined) groupPayload.description = updates.description;
-        if (updates.amount !== undefined) groupPayload.amount = updates.amount;
-        if (updates.categoryId !== undefined) groupPayload.category_id = updates.categoryId;
-        if (updates.paymentMethod !== undefined) groupPayload.payment_method = updates.paymentMethod;
-        if (updates.accountId !== undefined) groupPayload.account_id = payload.account_id;
-        if (updates.creditCardId !== undefined) groupPayload.credit_card_id = payload.credit_card_id;
-        if (updates.installmentTotal !== undefined) groupPayload.installment_total = updates.installmentTotal;
+        if (validUpdates.description !== undefined) groupPayload.description = validUpdates.description;
+        if (validUpdates.amount !== undefined) groupPayload.amount = validUpdates.amount;
+        if (validUpdates.categoryId !== undefined) groupPayload.category_id = validUpdates.categoryId;
+        if (validUpdates.paymentMethod !== undefined) groupPayload.payment_method = validUpdates.paymentMethod;
+        if (validUpdates.accountId !== undefined) groupPayload.account_id = payload.account_id;
+        if (validUpdates.creditCardId !== undefined) groupPayload.credit_card_id = payload.credit_card_id;
+        if (validUpdates.installmentTotal !== undefined) groupPayload.installment_total = validUpdates.installmentTotal;
         if (Object.keys(groupPayload).length > 0) {
           await supabase
             .from("transactions")
             .update(groupPayload)
-            .eq("installment_group_id", existingTxMeta.installment_group_id);
+            .eq("installment_group_id", existingTxMeta.installment_group_id)
+            .eq("user_id", user.id);
         }
 
         if (editedDateOnly !== undefined) {
           const { data: groupParcels } = await supabase
             .from("transactions")
             .select("id, installment_number, competence_date, tags")
-            .eq("installment_group_id", existingTxMeta.installment_group_id);
+            .eq("installment_group_id", existingTxMeta.installment_group_id)
+            .eq("user_id", user.id);
           const anchorInst = editedParcelNumber ?? (existingTxMeta.installment_number || 1);
           for (const gp of groupParcels || []) {
-            if (gp.id === realTxId) continue;
+            if (gp.id === validTxId) continue;
             const delta = (gp.installment_number || 1) - anchorInst;
             const shiftedDate = addMonths(editedDateOnly, delta);
             const parcelUpdate: Record<string, unknown> = {
@@ -1638,7 +1967,11 @@ export async function updateTransaction(
               gpTags.push(timeTagToSet);
               parcelUpdate.tags = gpTags;
             }
-            await supabase.from("transactions").update(parcelUpdate).eq("id", gp.id);
+            await supabase
+              .from("transactions")
+              .update(parcelUpdate)
+              .eq("id", gp.id)
+              .eq("user_id", user.id);
           }
         }
       } catch (groupErr) {
@@ -1647,13 +1980,23 @@ export async function updateTransaction(
     }
 
     if (Object.keys(payload).length > 0) {
-      const { error } = await supabase.from("transactions").update(payload).eq("id", realTxId);
-      if (error) return { success: false, error: error.message };
+      const { error } = await supabase
+        .from("transactions")
+        .update(payload)
+        .eq("id", validTxId)
+        .eq("user_id", user.id);
+      if (error) {
+        console.error("Erro ao atualizar transação:", error);
+        return { success: false, error: "Não foi possível atualizar a transação." };
+      }
     }
     return { success: true };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Erro desconhecido";
-    return { success: false, error: message };
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro interno ao atualizar transação:", err);
+    return { success: false, error: "Erro interno ao atualizar transação." };
   }
 }
 
@@ -1666,40 +2009,48 @@ export async function createCreditCard(payload: {
   isDefault?: boolean;
 }): Promise<{ success: boolean; data?: CreditCardSummary; error?: string }> {
   try {
-    const supabase = createAdminClient();
-    const { data: usersData } = await supabase.auth.admin.listUsers();
-    const user = usersData?.users?.[0];
-    const userId = user?.id;
+    const { supabase, user } = await requireAuth();
 
-    if (!userId) {
-      return { success: false, error: "Nenhum usuário encontrado." };
+    const injection = detectInjectionAttempt(payload);
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "createCreditCard", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
     }
 
-    if (payload.isDefault) {
+    const parsed = creditCardCreateSchema.safeParse(payload);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Dados do cartão inválidos.",
+      };
+    }
+    const input = parsed.data;
+
+    if (input.isDefault) {
       // Se for padrão, desmarca outros cartões
       await supabase
         .from("credit_cards")
         .update({ is_default: false })
-        .eq("user_id", userId);
+        .eq("user_id", user.id);
     }
 
     const { data, error } = await supabase
       .from("credit_cards")
       .insert({
-        user_id: userId,
-        name: payload.name.trim(),
-        credit_limit: payload.limit,
-        closing_day: payload.closingDay,
-        due_day: payload.dueDay,
-        color: payload.color || "#820ad1",
-        is_default: Boolean(payload.isDefault),
+        user_id: user.id,
+        name: input.name,
+        credit_limit: input.limit,
+        closing_day: input.closingDay,
+        due_day: input.dueDay,
+        color: input.color || "#820ad1",
+        is_default: Boolean(input.isDefault),
       })
       .select()
       .single();
 
-    if (error) {
+    if (error || !data) {
       console.error("Erro ao criar cartão:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: "Não foi possível cadastrar o cartão." };
     }
 
     const now = new Date();
@@ -1723,9 +2074,11 @@ export async function createCreditCard(payload: {
 
     return { success: true, data: newCardSummary };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Erro desconhecido";
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
     console.error("Erro interno ao criar cartão:", err);
-    return { success: false, error: message };
+    return { success: false, error: "Erro interno ao cadastrar cartão." };
   }
 }
 
@@ -1741,40 +2094,56 @@ export async function updateCreditCard(
   }
 ): Promise<{ success: boolean; data?: Partial<CreditCardSummary>; error?: string }> {
   try {
-    const supabase = createAdminClient();
-    const { data: usersData } = await supabase.auth.admin.listUsers();
-    const user = usersData?.users?.[0];
-    const userId = user?.id;
+    const { supabase, user } = await requireAuth();
 
-    if (!userId) {
-      return { success: false, error: "Nenhum usuário encontrado." };
+    const injection = detectInjectionAttempt({ cardId, updates });
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "updateCreditCard", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
     }
 
-    if (updates.isDefault) {
+    const idParsed = uuidSchema.safeParse(cardId);
+    if (!idParsed.success) {
+      return { success: false, error: "Identificador de cartão inválido." };
+    }
+
+    const updatesParsed = creditCardUpdateSchema.safeParse(updates);
+    if (!updatesParsed.success) {
+      return {
+        success: false,
+        error: updatesParsed.error.issues[0]?.message || "Dados do cartão inválidos.",
+      };
+    }
+
+    const validCardId = idParsed.data;
+    const validUpdates = updatesParsed.data;
+
+    if (validUpdates.isDefault) {
       await supabase
         .from("credit_cards")
         .update({ is_default: false })
-        .eq("user_id", userId);
+        .eq("user_id", user.id);
     }
 
     const payload: Record<string, unknown> = {};
-    if (updates.name !== undefined) payload.name = updates.name.trim();
-    if (updates.limit !== undefined) payload.credit_limit = updates.limit;
-    if (updates.closingDay !== undefined) payload.closing_day = updates.closingDay;
-    if (updates.dueDay !== undefined) payload.due_day = updates.dueDay;
-    if (updates.color !== undefined) payload.color = updates.color;
-    if (updates.isDefault !== undefined) payload.is_default = updates.isDefault;
+    if (validUpdates.name !== undefined) payload.name = validUpdates.name;
+    if (validUpdates.limit !== undefined) payload.credit_limit = validUpdates.limit;
+    if (validUpdates.closingDay !== undefined) payload.closing_day = validUpdates.closingDay;
+    if (validUpdates.dueDay !== undefined) payload.due_day = validUpdates.dueDay;
+    if (validUpdates.color !== undefined) payload.color = validUpdates.color;
+    if (validUpdates.isDefault !== undefined) payload.is_default = validUpdates.isDefault;
 
     const { data, error } = await supabase
       .from("credit_cards")
       .update(payload)
-      .eq("id", cardId)
+      .eq("id", validCardId)
+      .eq("user_id", user.id)
       .select()
       .single();
 
-    if (error) {
+    if (error || !data) {
       console.error("Erro ao atualizar cartão:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: "Não foi possível atualizar o cartão." };
     }
 
     return {
@@ -1790,25 +2159,68 @@ export async function updateCreditCard(
       },
     };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Erro desconhecido";
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
     console.error("Erro interno ao atualizar cartão:", err);
-    return { success: false, error: message };
+    return { success: false, error: "Erro interno ao atualizar cartão." };
   }
 }
 
 export async function deleteCreditCard(cardId: string): Promise<{ success: boolean; error?: string }> {
   try {
-    const supabase = createAdminClient();
-    const { error } = await supabase.from("credit_cards").delete().eq("id", cardId);
+    const { supabase, user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ cardId });
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "deleteCreditCard", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const idParsed = uuidSchema.safeParse(cardId);
+    if (!idParsed.success) {
+      return { success: false, error: "Identificador de cartão inválido." };
+    }
+    const validCardId = idParsed.data;
+
+    const { data: deletedCard, error } = await supabase
+      .from("credit_cards")
+      .delete()
+      .eq("id", validCardId)
+      .eq("user_id", user.id)
+      .select("id, name")
+      .maybeSingle();
+
     if (error) {
       console.error("Erro ao deletar cartão:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: "Não foi possível remover o cartão." };
     }
+
+    if (!deletedCard) {
+      return { success: false, error: "Cartão não encontrado." };
+    }
+
+    await recordSecurityEvent({
+      userId: user.id,
+      userEmail: user.email,
+      category: "destructive",
+      eventType: "credit_card_deleted",
+      severity: "warning",
+      title: "Cartão de crédito excluído",
+      summary: `O cartão "${deletedCard.name}" foi excluído da sua conta.`,
+      details: {
+        cardId: validCardId,
+        cardName: deletedCard.name,
+      },
+    });
+
     return { success: true };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Erro desconhecido";
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
     console.error("Erro interno ao deletar cartão:", err);
-    return { success: false, error: message };
+    return { success: false, error: "Erro interno ao remover cartão." };
   }
 }
 
@@ -1819,31 +2231,40 @@ export async function createAccount(payload: {
   color?: string;
 }): Promise<{ success: boolean; data?: AccountSummary; error?: string }> {
   try {
-    const supabase = createAdminClient();
-    const { data: usersData } = await supabase.auth.admin.listUsers();
-    const userId = usersData?.users?.[0]?.id;
+    const { supabase, user } = await requireAuth();
 
-    if (!userId) {
-      return { success: false, error: "Usuário não encontrado no sistema." };
+    const injection = detectInjectionAttempt(payload);
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "createAccount", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
     }
 
-    const isIsolated = payload.type === "vr" || payload.type === "va";
+    const parsed = accountCreateSchema.safeParse(payload);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Dados da conta inválidos.",
+      };
+    }
+    const input = parsed.data;
+
+    const isIsolated = input.type === "vr" || input.type === "va";
     const { data, error } = await supabase
       .from("accounts")
       .insert({
-        user_id: userId,
-        name: payload.name.trim(),
-        type: payload.type,
-        balance: Number(payload.balance || 0),
+        user_id: user.id,
+        name: input.name,
+        type: input.type,
+        balance: Number(input.balance || 0),
         is_isolated: isIsolated,
-        color: payload.color || null,
+        color: input.color || null,
       })
       .select()
       .single();
 
-    if (error) {
+    if (error || !data) {
       console.error("Erro ao criar conta:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: "Não foi possível cadastrar a conta." };
     }
 
     const nameLower = (data.name || "").toLowerCase();
@@ -1886,9 +2307,11 @@ export async function createAccount(payload: {
       },
     };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Erro desconhecido";
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
     console.error("Erro interno ao criar conta:", err);
-    return { success: false, error: message };
+    return { success: false, error: "Erro interno ao cadastrar conta." };
   }
 }
 
@@ -1897,37 +2320,54 @@ export async function settlePersonSplits(
   transactionId?: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    const supabase = createAdminClient();
-    const { data: usersData } = await supabase.auth.admin.listUsers();
-    const userId = usersData?.users?.[0]?.id;
+    const { supabase, user } = await requireAuth();
 
-    if (!userId) {
-      return { success: false, error: "Nenhum usuário encontrado." };
+    const injection = detectInjectionAttempt({ personId, transactionId });
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "settlePersonSplits", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const personParsed = uuidSchema.safeParse(personId);
+    if (!personParsed.success) {
+      return { success: false, error: "Identificador de pessoa inválido." };
+    }
+
+    let validTxId: string | undefined;
+    if (transactionId !== undefined) {
+      const cleanTxId = transactionId.replace(/-parc-\d+$/, "");
+      const txParsed = uuidSchema.safeParse(cleanTxId);
+      if (!txParsed.success) {
+        return { success: false, error: "Identificador de transação inválido." };
+      }
+      validTxId = txParsed.data;
     }
 
     let query = supabase
       .from("splits")
       .update({ is_paid: true, paid_at: new Date().toISOString() })
-      .eq("user_id", userId)
-      .eq("person_id", personId)
+      .eq("user_id", user.id)
+      .eq("person_id", personParsed.data)
       .eq("is_paid", false);
 
-    if (transactionId) {
-      query = query.eq("transaction_id", transactionId);
+    if (validTxId) {
+      query = query.eq("transaction_id", validTxId);
     }
 
     const { error } = await query;
 
     if (error) {
       console.error("Erro ao quitar rateio:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: "Não foi possível quitar o rateio." };
     }
 
     return { success: true };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Erro desconhecido";
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
     console.error("Erro interno ao quitar rateio:", err);
-    return { success: false, error: message };
+    return { success: false, error: "Erro interno ao quitar rateio." };
   }
 }
 
@@ -1935,32 +2375,73 @@ export async function deleteAccount(
   accountId: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    const supabase = createAdminClient();
+    const { supabase, user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ accountId });
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "deleteAccount", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const idParsed = uuidSchema.safeParse(accountId);
+    if (!idParsed.success) {
+      return { success: false, error: "Identificador de conta inválido." };
+    }
+    const validAccountId = idParsed.data;
+
+    const { data: existingAccount } = await supabase
+      .from("accounts")
+      .select("id, name")
+      .eq("id", validAccountId)
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (!existingAccount) {
+      return { success: false, error: "Conta não encontrada." };
+    }
 
     const { error: txError } = await supabase
       .from("transactions")
       .delete()
-      .eq("account_id", accountId);
+      .eq("account_id", validAccountId)
+      .eq("user_id", user.id);
 
     if (txError) {
       console.error("Erro ao remover transações da conta:", txError);
-      return { success: false, error: txError.message };
+      return { success: false, error: "Não foi possível remover as transações da conta." };
     }
 
     const { error } = await supabase
       .from("accounts")
       .delete()
-      .eq("id", accountId);
+      .eq("id", validAccountId)
+      .eq("user_id", user.id);
 
     if (error) {
       console.error("Erro ao remover conta:", error);
-      return { success: false, error: error.message };
+      return { success: false, error: "Não foi possível remover a conta." };
     }
+
+    await recordSecurityEvent({
+      userId: user.id,
+      userEmail: user.email,
+      category: "destructive",
+      eventType: "account_deleted",
+      severity: "warning",
+      title: "Conta bancária excluída",
+      summary: `A conta "${existingAccount.name}" e suas transações vinculadas foram excluídas.`,
+      details: {
+        accountId: validAccountId,
+        accountName: existingAccount.name,
+      },
+    });
 
     return { success: true };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Erro desconhecido";
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
     console.error("Erro interno ao remover conta:", err);
-    return { success: false, error: message };
+    return { success: false, error: "Erro interno ao remover conta." };
   }
 }

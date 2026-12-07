@@ -1,19 +1,15 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
-  ArrowLeft,
   Calendar,
   Check,
   CreditCard,
-  Eye,
-  EyeOff,
   List,
   Loader2,
   Plus,
   Repeat,
   Search,
-  X,
 } from "lucide-react";
 import {
   ExtratoTransaction,
@@ -22,7 +18,9 @@ import {
   Transaction,
 } from "@/types/finance";
 import { TransactionIcon } from "@/components/finance/TransactionIcon";
-import { Portal } from "@/components/ui/Portal";
+import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
+import { BottomSheetModal } from "@/components/ui/BottomSheetModal";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { updateTransactionAction } from "@/app/actions/transactions";
 import { detectBrand } from "@/lib/brands";
 
@@ -34,6 +32,7 @@ interface SubscriptionsDetailsScreenProps {
   recentTransactions?: Transaction[];
   isPrivacyHidden: boolean;
   onTogglePrivacy: () => void;
+  onSelectTransaction?: (txId: string) => void;
   onSubscriptionAdded?: (newItem: SubscriptionItem) => void;
 }
 
@@ -94,6 +93,7 @@ export function SubscriptionsDetailsScreen({
   recentTransactions = [],
   isPrivacyHidden,
   onTogglePrivacy,
+  onSelectTransaction,
   onSubscriptionAdded,
 }: SubscriptionsDetailsScreenProps) {
   const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
@@ -106,27 +106,6 @@ export function SubscriptionsDetailsScreen({
   const [selectedTxIds, setSelectedTxIds] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (isAddModalOpen) {
-          setIsAddModalOpen(false);
-        } else {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, isAddModalOpen, onClose]);
 
   const items = useMemo(
     () => subscriptions.items || [],
@@ -332,10 +311,33 @@ export function SubscriptionsDetailsScreen({
         ? `${dateLabel} • Amanhã`
         : `${dateLabel} • Em ${item.daysUntilNext} dias`;
 
+    const hasMatchingTx = Boolean(
+      allTransactions?.some((t) => t.id === item.id)
+    );
+
     return (
       <div
         key={item.id}
-        className="flex items-center justify-between py-3 px-2 rounded-2xl hover:bg-white/[0.04] transition-colors"
+        onClick={() => {
+          if (hasMatchingTx && onSelectTransaction) {
+            onSelectTransaction(item.id);
+          }
+        }}
+        role={hasMatchingTx && onSelectTransaction ? "button" : undefined}
+        tabIndex={hasMatchingTx && onSelectTransaction ? 0 : undefined}
+        onKeyDown={(e) => {
+          if (
+            hasMatchingTx &&
+            onSelectTransaction &&
+            (e.key === "Enter" || e.key === " ")
+          ) {
+            e.preventDefault();
+            onSelectTransaction(item.id);
+          }
+        }}
+        className={`flex items-center justify-between py-3 px-2 rounded-2xl hover:bg-white/[0.05] transition-colors ${
+          hasMatchingTx && onSelectTransaction ? "cursor-pointer active:scale-[0.99]" : ""
+        }`}
       >
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="relative shrink-0">
@@ -384,74 +386,48 @@ export function SubscriptionsDetailsScreen({
   };
 
   return (
-    <Portal>
-      <div
-        className="fixed inset-0 z-[100] flex justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Assinaturas"
-      >
-        <div className="w-full max-w-full sm:max-w-[440px] md:max-w-[460px] h-full bg-[#09090b] text-white flex flex-col relative sm:my-6 sm:h-[calc(100vh-3rem)] sm:rounded-[44px] sm:border sm:border-zinc-800/80 overflow-hidden shadow-2xl">
-          {/* Top Bar */}
-          <header className="px-5 pt-5 pb-3 flex items-center justify-between shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Voltar"
-              className="w-11 h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.08] flex items-center justify-center text-white transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={onTogglePrivacy}
-                aria-label={isPrivacyHidden ? "Mostrar valores" : "Ocultar valores"}
-                className="w-11 h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.08] flex items-center justify-center text-white transition-colors cursor-pointer"
-              >
-                {isPrivacyHidden ? (
-                  <EyeOff className="w-5 h-5" />
-                ) : (
-                  <Eye className="w-5 h-5" />
-                )}
-              </button>
-
-              <div className="h-11 p-1 rounded-full bg-white/[0.08] border border-white/[0.08] flex items-center">
-                <button
-                  type="button"
-                  onClick={() => setViewMode("list")}
-                  aria-label="Visualização em lista"
-                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                    viewMode === "list"
-                      ? "bg-white/[0.16] text-white"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  <List className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode("calendar")}
-                  aria-label="Visualização em calendário"
-                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                    viewMode === "calendar"
-                      ? "bg-white/[0.16] text-white"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  <Calendar className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </header>
-
+    <OverlayScreenShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="Assinaturas"
+      isPrivacyHidden={isPrivacyHidden}
+      onTogglePrivacy={onTogglePrivacy}
+      ambientVariant="aurora"
+      rightSlot={
+        <div className="h-11 p-1 rounded-full liquid-glass flex items-center">
+          <button
+            type="button"
+            onClick={() => setViewMode("list")}
+            aria-label="Visualização em lista"
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              viewMode === "list"
+                ? "bg-white text-black shadow-sm"
+                : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            <List className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("calendar")}
+            aria-label="Visualização em calendário"
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              viewMode === "calendar"
+                ? "bg-white text-black shadow-sm"
+                : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            <Calendar className="w-4 h-4" />
+          </button>
+        </div>
+      }
+    >
           {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto px-5 pb-10 flex flex-col">
+          <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-10 flex flex-col">
             {viewMode === "list" ? (
               <>
                 {/* Hero Summary */}
-                <div className="pt-3 pb-6">
+                <div className="pt-2 pb-5">
                   <p className="text-xs font-medium text-zinc-400">
                     Compromisso Mensal
                   </p>
@@ -469,41 +445,43 @@ export function SubscriptionsDetailsScreen({
                       setErrorMsg(null);
                       setIsAddModalOpen(true);
                     }}
-                    className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-sm font-semibold text-white transition-colors cursor-pointer"
+                    className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-full liquid-glass-btn text-sm font-semibold text-white cursor-pointer"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-4 h-4 text-[#ccff00]" />
                     <span>Adicionar assinatura</span>
                   </button>
                 </div>
 
-                {/* Count & Month Summary Row */}
-                <div className="flex items-center justify-between pb-3 border-b border-white/[0.06] text-xs font-medium text-zinc-400">
-                  <span>
-                    {subscriptions.activeCount}{" "}
-                    {subscriptions.activeCount === 1 ? "assinatura" : "assinaturas"}
-                  </span>
-                  <span className={isPrivacyHidden ? "balance-blur" : ""}>
-                    R$ {formatCurrency(thisMonthAmount)} esse mês
-                  </span>
-                </div>
+                <div className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-2">
+                  {/* Count & Month Summary Row */}
+                  <div className="flex items-center justify-between pb-3 border-b border-white/[0.08] text-xs font-medium text-zinc-400">
+                    <span>
+                      {subscriptions.activeCount}{" "}
+                      {subscriptions.activeCount === 1 ? "assinatura" : "assinaturas"}
+                    </span>
+                    <span className={isPrivacyHidden ? "balance-blur" : ""}>
+                      R$ {formatCurrency(thisMonthAmount)} esse mês
+                    </span>
+                  </div>
 
-                {/* List View */}
-                <div className="pt-2 flex flex-col gap-1">
-                  {items.length > 0 ? (
-                    items.map(renderSubscriptionRow)
-                  ) : (
-                    <div className="py-12 text-center flex flex-col items-center gap-2">
-                      <div className="w-12 h-12 rounded-full bg-white/[0.06] border border-white/10 flex items-center justify-center text-zinc-400">
-                        <Repeat className="w-5 h-5" />
+                  {/* List View */}
+                  <div className="pt-1 flex flex-col gap-1">
+                    {items.length > 0 ? (
+                      items.map(renderSubscriptionRow)
+                    ) : (
+                      <div className="py-10 text-center flex flex-col items-center gap-2">
+                        <div className="w-12 h-12 rounded-full liquid-glass flex items-center justify-center text-zinc-400">
+                          <Repeat className="w-5 h-5" />
+                        </div>
+                        <p className="text-sm font-semibold text-white mt-1">
+                          Nenhuma assinatura cadastrada
+                        </p>
+                        <p className="text-xs text-zinc-400 max-w-[240px]">
+                          Toque em &ldquo;Adicionar assinatura&rdquo; para marcar uma transação recorrente.
+                        </p>
                       </div>
-                      <p className="text-sm font-semibold text-white mt-1">
-                        Nenhuma assinatura cadastrada
-                      </p>
-                      <p className="text-xs text-zinc-400 max-w-[240px]">
-                        Toque em &ldquo;Adicionar assinatura&rdquo; para marcar uma transação recorrente.
-                      </p>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               </>
             ) : (
@@ -514,33 +492,17 @@ export function SubscriptionsDetailsScreen({
                 </h2>
 
                 {/* Segmented Pill: Mensal | Diária */}
-                <div className="w-full p-1 rounded-full bg-[#18181c] border border-white/[0.08] grid grid-cols-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCalendarSubMode("mensal");
-                      setSelectedDay(null);
-                    }}
-                    className={`py-2.5 rounded-full text-sm font-semibold transition-all cursor-pointer ${
-                      calendarSubMode === "mensal"
-                        ? "bg-white text-black shadow-sm"
-                        : "text-zinc-300 hover:text-white"
-                    }`}
-                  >
-                    Mensal
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCalendarSubMode("diaria")}
-                    className={`py-2.5 rounded-full text-sm font-semibold transition-all cursor-pointer ${
-                      calendarSubMode === "diaria"
-                        ? "bg-white text-black shadow-sm"
-                        : "text-zinc-300 hover:text-white"
-                    }`}
-                  >
-                    Diária
-                  </button>
-                </div>
+                <SegmentedControl
+                  options={[
+                    { value: "mensal", label: "Mensal" },
+                    { value: "diaria", label: "Diária" },
+                  ]}
+                  value={calendarSubMode}
+                  onChange={(mode) => {
+                    setCalendarSubMode(mode);
+                    if (mode === "mensal") setSelectedDay(null);
+                  }}
+                />
 
                 {calendarSubMode === "mensal" ? (
                   <div className="flex flex-col gap-2">
@@ -576,12 +538,12 @@ export function SubscriptionsDetailsScreen({
                                 setCalendarSubMode("diaria");
                               }
                             }}
-                            className={`min-h-[62px] rounded-xl bg-[#18181c] border p-1.5 flex flex-col justify-between items-start transition-colors ${
+                            className={`min-h-[62px] rounded-xl liquid-glass-surface-subtle p-1.5 flex flex-col justify-between items-start transition-colors ${
                               daySubs.length > 0
-                                ? "border-white/15 hover:border-white/30 cursor-pointer"
+                                ? "border-white/20 hover:border-white/35 cursor-pointer"
                                 : isToday
-                                ? "border-white/25 cursor-default"
-                                : "border-white/[0.04] cursor-default"
+                                ? "border-[#ccff00]/45 cursor-default"
+                                : "cursor-default"
                             }`}
                           >
                             <span
@@ -696,42 +658,28 @@ export function SubscriptionsDetailsScreen({
           </div>
 
           {/* Modal: Encontre uma transação recorrente para definir como assinatura */}
-          {isAddModalOpen && (
-            <div className="absolute inset-0 z-20 bg-[#09090b] flex flex-col animate-in fade-in duration-150">
-              {/* Top Bar */}
-              <header className="px-5 pt-5 pb-3 flex items-center justify-between shrink-0">
-                <div className="w-10" />
-                <h3 className="text-sm font-semibold text-white">
-                  Assinaturas
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsAddModalOpen(false);
-                    setSelectedTxIds([]);
-                    setSearchQuery("");
-                  }}
-                  aria-label="Fechar"
-                  className="w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.08] flex items-center justify-center text-white transition-colors cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </header>
-
-              {/* Heading + Search */}
-              <div className="px-5 pt-2 pb-4 shrink-0">
-                <p className="text-lg font-medium text-white leading-snug">
-                  Encontre uma transação recorrente para definir como assinatura
-                </p>
-
-                <div className="mt-5 relative">
+          <BottomSheetModal
+            isOpen={isAddModalOpen}
+            onClose={() => {
+              setIsAddModalOpen(false);
+              setSelectedTxIds([]);
+              setSearchQuery("");
+            }}
+            title="Adicionar assinatura"
+            subtitle="Selecione uma transação recorrente"
+            maxHeightClass="h-[85vh]"
+            noPadding
+          >
+            <div className="flex-1 flex flex-col min-h-0">
+              <div className="px-5 pt-4 pb-3 shrink-0">
+                <div className="relative">
                   <Search className="w-4 h-4 text-zinc-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Buscar transação"
-                    className="w-full rounded-full bg-[#141418] border border-white/[0.12] pl-11 pr-4 py-3 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/30"
+                    className="w-full rounded-full liquid-glass-input pl-11 pr-4 py-3 text-sm text-white placeholder:text-zinc-500"
                   />
                 </div>
               </div>
@@ -748,7 +696,7 @@ export function SubscriptionsDetailsScreen({
                         onClick={() => toggleSelectTx(tx.id)}
                         className={`w-full flex items-center justify-between p-3 rounded-2xl border transition-colors text-left cursor-pointer ${
                           isSelected
-                            ? "bg-white/[0.1] border-white/30"
+                            ? "bg-white/[0.1] border-[#ccff00]/50"
                             : "bg-transparent border-transparent hover:bg-white/[0.04]"
                         }`}
                       >
@@ -782,7 +730,7 @@ export function SubscriptionsDetailsScreen({
                           <span
                             className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
                               isSelected
-                                ? "bg-white border-white text-black"
+                                ? "bg-[#ccff00] border-[#ccff00] text-black"
                                 : "border-zinc-600 text-transparent"
                             }`}
                           >
@@ -800,7 +748,7 @@ export function SubscriptionsDetailsScreen({
               </div>
 
               {/* Footer CTA */}
-              <div className="px-5 pt-2 pb-7 shrink-0">
+              <div className="px-5 pt-3 pb-6 border-t border-white/[0.08] shrink-0">
                 {errorMsg && (
                   <p className="text-xs text-rose-400 font-medium mb-2 text-center">
                     {errorMsg}
@@ -810,16 +758,14 @@ export function SubscriptionsDetailsScreen({
                   type="button"
                   disabled={selectedTxIds.length === 0 || isSubmitting}
                   onClick={handleMarkAsSubscription}
-                  className="w-full py-3.5 rounded-full bg-white hover:bg-zinc-200 disabled:bg-white/25 disabled:text-white/50 text-black font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                  className="w-full py-3.5 rounded-full liquid-glass-btn-accent disabled:opacity-40 font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
                 >
                   {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>Marcar como assinatura</span>
                 </button>
               </div>
             </div>
-          )}
-        </div>
-      </div>
-    </Portal>
+          </BottomSheetModal>
+    </OverlayScreenShell>
   );
 }

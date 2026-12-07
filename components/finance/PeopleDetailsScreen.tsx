@@ -1,24 +1,26 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
-  ArrowLeft,
   Check,
   ChevronDown,
   Copy,
-  Eye,
-  EyeOff,
   Loader2,
+  MessageCircle,
   Plus,
+  QrCode,
   Search,
+  Trash2,
   UserPlus,
   Users,
-  X,
 } from "lucide-react";
 import { ExtratoTransaction, Person } from "@/types/finance";
-import { Portal } from "@/components/ui/Portal";
+import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
+import { BottomSheetModal } from "@/components/ui/BottomSheetModal";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import {
   createPersonAction,
+  deletePersonAction,
   settlePersonSplitsAction,
 } from "@/app/actions/transactions";
 import {
@@ -27,15 +29,20 @@ import {
   getPersonInitials,
   PersonDebtSummary,
 } from "@/lib/peopleSummary";
+import { buildWhatsAppChargeUrl, generatePixBrCode } from "@/lib/pixBrCode";
 
-interface PeopleDetailsScreenProps {
+const RECEIVER_PIX_STORAGE_KEY = "cofrinho_receiver_pix_key";
+
+export interface PeopleDetailsScreenProps {
   isOpen: boolean;
   onClose: () => void;
   people: Person[];
   allTransactions?: ExtratoTransaction[];
   isPrivacyHidden: boolean;
   onTogglePrivacy: () => void;
+  onSelectTransaction?: (txId: string) => void;
   onPersonAdded?: (person: Person) => void;
+  onPersonDeleted?: (personId: string) => void;
   onSplitsSettled?: (personId: string, transactionId?: string) => void;
 }
 
@@ -56,7 +63,9 @@ export function PeopleDetailsScreen({
   allTransactions = [],
   isPrivacyHidden,
   onTogglePrivacy,
+  onSelectTransaction,
   onPersonAdded,
+  onPersonDeleted,
   onSplitsSettled,
 }: PeopleDetailsScreenProps) {
   const [filter, setFilter] = useState<PeopleFilter>("all");
@@ -64,6 +73,8 @@ export function PeopleDetailsScreen({
   const [expandedPersonId, setExpandedPersonId] = useState<string | null>(null);
   const [copiedPersonId, setCopiedPersonId] = useState<string | null>(null);
   const [settlingKey, setSettlingKey] = useState<string | null>(null);
+  const [confirmDeletePersonId, setConfirmDeletePersonId] = useState<string | null>(null);
+  const [deletingPersonId, setDeletingPersonId] = useState<string | null>(null);
 
   // Estado do formulário de cadastro de pessoa
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -73,20 +84,10 @@ export function PeopleDetailsScreen({
   const [isSavingPerson, setIsSavingPerson] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, onClose]);
+  // Estado do modal de cobrança via Pix BR Code
+  const [chargingPersonId, setChargingPersonId] = useState<string | null>(null);
+  const [receiverPixKey, setReceiverPixKey] = useState("");
+  const [copiedBrCode, setCopiedBrCode] = useState(false);
 
   const { summaries, totalOwed, debtorsCount } = useMemo(
     () => computePeopleDebtSummary(people, allTransactions),
@@ -107,7 +108,87 @@ export function PeopleDetailsScreen({
     });
   }, [summaries, filter, searchQuery]);
 
+  const chargingEntry = useMemo(() => {
+    if (!chargingPersonId) return null;
+    return summaries.find((item) => item.person.id === chargingPersonId) ?? null;
+  }, [summaries, chargingPersonId]);
+
+  const generatedPixBrCode = useMemo(() => {
+    const cleanKey = receiverPixKey.trim();
+    if (!chargingEntry || !cleanKey || chargingEntry.totalOwed <= 0) return "";
+    try {
+      const cleanTxId = `COF${chargingEntry.person.id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12)}`;
+      return generatePixBrCode({
+        pixKey: cleanKey,
+        merchantName: "Cofrinho",
+        merchantCity: "SAO PAULO",
+        amount: chargingEntry.totalOwed,
+        txId: cleanTxId,
+        description: `Rateio ${chargingEntry.person.name}`,
+      });
+    } catch {
+      return "";
+    }
+  }, [chargingEntry, receiverPixKey]);
+
+  const whatsAppChargeUrl = useMemo(() => {
+    if (!chargingEntry || !generatedPixBrCode) return "";
+    return buildWhatsAppChargeUrl({
+      personName: chargingEntry.person.name,
+      amount: chargingEntry.totalOwed,
+      splits: chargingEntry.splits,
+      pixBrCode: generatedPixBrCode,
+    });
+  }, [chargingEntry, generatedPixBrCode]);
+
   if (!isOpen) return null;
+
+  const handleReceiverPixChange = (value: string) => {
+    setReceiverPixKey(value);
+    setCopiedBrCode(false);
+    try {
+      const trimmed = value.trim();
+      if (trimmed) {
+        window.localStorage.setItem(RECEIVER_PIX_STORAGE_KEY, trimmed);
+      } else {
+        window.localStorage.removeItem(RECEIVER_PIX_STORAGE_KEY);
+      }
+    } catch {
+      // localStorage indisponível
+    }
+  };
+
+  const handleOpenPixCharge = (personId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setCopiedBrCode(false);
+    try {
+      const savedKey = window.localStorage.getItem(RECEIVER_PIX_STORAGE_KEY);
+      if (savedKey) {
+        setReceiverPixKey(savedKey);
+      }
+    } catch {
+      // localStorage indisponível
+    }
+    setChargingPersonId(personId);
+  };
+
+  const handleCopyBrCode = async () => {
+    if (!generatedPixBrCode) return;
+    try {
+      await navigator.clipboard.writeText(generatedPixBrCode);
+      setCopiedBrCode(true);
+      setTimeout(() => {
+        setCopiedBrCode(false);
+      }, 2200);
+    } catch {
+      // Clipboard indisponível
+    }
+  };
+
+  const handleSendWhatsApp = () => {
+    if (!whatsAppChargeUrl) return;
+    window.open(whatsAppChargeUrl, "_blank", "noopener,noreferrer");
+  };
 
   const handleCopyPix = async (person: Person, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -183,6 +264,29 @@ export function PeopleDetailsScreen({
     }
   };
 
+  const handleDeletePerson = async (personId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setDeletingPersonId(personId);
+    setErrorMsg(null);
+
+    try {
+      const res = await deletePersonAction(personId);
+      if (!res.success) {
+        setErrorMsg(res.error || "Não foi possível excluir a pessoa.");
+        return;
+      }
+
+      setConfirmDeletePersonId((curr) => (curr === personId ? null : curr));
+      setExpandedPersonId((curr) => (curr === personId ? null : curr));
+      onPersonDeleted?.(personId);
+    } catch (err) {
+      console.error("Erro ao excluir pessoa:", err);
+      setErrorMsg("Erro inesperado ao excluir pessoa.");
+    } finally {
+      setDeletingPersonId(null);
+    }
+  };
+
   const renderPersonCard = (entry: PersonDebtSummary) => {
     const { person, totalOwed: owed, totalPaid, pendingCount, splits } = entry;
     const isExpanded = expandedPersonId === person.id;
@@ -194,7 +298,7 @@ export function PeopleDetailsScreen({
     return (
       <div
         key={person.id}
-        className="rounded-[24px] bg-white/[0.04] border border-white/[0.08] overflow-hidden transition-colors"
+        className="rounded-[28px] liquid-glass-card overflow-hidden transition-colors"
       >
         <div
           onClick={() => setExpandedPersonId(isExpanded ? null : person.id)}
@@ -267,6 +371,19 @@ export function PeopleDetailsScreen({
           </div>
         </div>
 
+        {isOwing && (
+          <div className="px-4 pb-3.5 pt-0 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={(e) => handleOpenPixCharge(person.id, e)}
+              className="flex-1 h-9 px-3.5 rounded-full liquid-glass-btn text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <QrCode className="w-3.5 h-3.5 text-[#ccff00]" />
+              Cobrar via Pix
+            </button>
+          </div>
+        )}
+
         {isExpanded && (
           <div className="px-4 pb-4 pt-2 border-t border-white/[0.06] bg-black/25 space-y-3">
             {splits.length === 0 ? (
@@ -282,7 +399,20 @@ export function PeopleDetailsScreen({
                     return (
                       <div
                         key={sp.transactionId}
-                        className="flex items-center justify-between gap-2 py-2 px-3 rounded-2xl bg-white/[0.03] border border-white/[0.05]"
+                        onClick={() => onSelectTransaction?.(sp.transactionId)}
+                        role={onSelectTransaction ? "button" : undefined}
+                        tabIndex={onSelectTransaction ? 0 : undefined}
+                        onKeyDown={(e) => {
+                          if (onSelectTransaction && (e.key === "Enter" || e.key === " ")) {
+                            e.preventDefault();
+                            onSelectTransaction(sp.transactionId);
+                          }
+                        }}
+                        className={`flex items-center justify-between gap-2 py-2.5 px-3 rounded-2xl liquid-glass-surface-subtle transition-colors ${
+                          onSelectTransaction
+                            ? "hover:bg-white/[0.08] cursor-pointer active:scale-[0.99]"
+                            : ""
+                        }`}
                       >
                         <div className="min-w-0">
                           <p className="text-xs font-semibold text-white truncate">
@@ -307,9 +437,10 @@ export function PeopleDetailsScreen({
                             <button
                               type="button"
                               disabled={isSettlingItem || isSettlingAll}
-                              onClick={(e) =>
-                                handleSettle(person.id, sp.transactionId, e)
-                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSettle(person.id, sp.transactionId, e);
+                              }}
                               className="px-2.5 py-1 rounded-full bg-[#ccff00]/15 hover:bg-[#ccff00]/25 text-[#ccff00] border border-[#ccff00]/30 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
                             >
                               {isSettlingItem ? "..." : "Quitar"}
@@ -331,7 +462,7 @@ export function PeopleDetailsScreen({
                       type="button"
                       disabled={isSettlingAll}
                       onClick={(e) => handleSettle(person.id, undefined, e)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#ccff00] hover:bg-[#d9ff33] text-black text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full liquid-glass-btn-accent text-xs font-bold cursor-pointer disabled:opacity-50"
                     >
                       {isSettlingAll ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -344,6 +475,49 @@ export function PeopleDetailsScreen({
                 </div>
               </>
             )}
+
+            <div className="pt-2 border-t border-white/[0.06] flex items-center justify-end gap-2">
+              {confirmDeletePersonId === person.id ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={deletingPersonId === person.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirmDeletePersonId(null);
+                    }}
+                    className="px-3 py-1.5 rounded-full liquid-glass-btn text-[11px] font-semibold text-zinc-300 cursor-pointer disabled:opacity-50"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingPersonId === person.id}
+                    onClick={(e) => void handleDeletePerson(person.id, e)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {deletingPersonId === person.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5" />
+                    )}
+                    Confirmar exclusão
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setConfirmDeletePersonId(person.id);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold text-rose-400/90 hover:text-rose-300 hover:bg-rose-500/10 border border-rose-500/20 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Excluir pessoa
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -351,64 +525,29 @@ export function PeopleDetailsScreen({
   };
 
   return (
-    <Portal>
-      <div
-        className="fixed inset-0 z-[100] flex justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Pessoas e rateios"
-      >
-        <div className="w-full max-w-full sm:max-w-[440px] md:max-w-[460px] h-full bg-[#09090b] text-white flex flex-col relative sm:my-6 sm:h-[calc(100vh-3rem)] sm:rounded-[44px] sm:border sm:border-zinc-800/80 overflow-hidden shadow-2xl">
-          {/* Top Bar */}
-          <header className="px-5 pt-5 pb-3 flex items-center justify-between shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Voltar"
-              className="w-11 h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.08] flex items-center justify-center text-white transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={onTogglePrivacy}
-                aria-label={isPrivacyHidden ? "Mostrar valores" : "Ocultar valores"}
-                className="w-11 h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.08] flex items-center justify-center text-white transition-colors cursor-pointer"
-              >
-                {isPrivacyHidden ? (
-                  <EyeOff className="w-5 h-5" />
-                ) : (
-                  <Eye className="w-5 h-5" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsAddOpen((prev) => !prev);
-                  setErrorMsg(null);
-                }}
-                className="h-11 px-4 rounded-full bg-[#ccff00] hover:bg-[#d9ff33] text-black text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-lg"
-              >
-                {isAddOpen ? (
-                  <>
-                    <X className="w-4 h-4" />
-                    Fechar
-                  </>
-                ) : (
-                  <>
-                    <Plus className="w-4 h-4" />
-                    Nova pessoa
-                  </>
-                )}
-              </button>
-            </div>
-          </header>
-
+    <OverlayScreenShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="Pessoas e rateios"
+      isPrivacyHidden={isPrivacyHidden}
+      onTogglePrivacy={onTogglePrivacy}
+      ambientVariant="aurora"
+      rightSlot={
+        <button
+          type="button"
+          onClick={() => {
+            setIsAddOpen(true);
+            setErrorMsg(null);
+          }}
+          className="h-11 px-4 rounded-full liquid-glass-btn-accent text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          Nova pessoa
+        </button>
+      }
+    >
           {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto px-5 pb-8 space-y-5">
+          <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-8 space-y-5">
             {/* Hero Summary */}
             <div className="pt-1 space-y-1">
               <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -431,110 +570,42 @@ export function PeopleDetailsScreen({
                 {people.length === 1 ? "pessoa cadastrada" : "pessoas cadastradas"}{" "}
                 •{" "}
                 {debtorsCount > 0
-                  ? `${debtorsCount} ${debtorsCount === 1 ? "devendo" : "devendo"}`
+                  ? `${debtorsCount} devendo`
                   : "tudo quitado"}
               </p>
             </div>
 
             {errorMsg && (
-              <div className="px-4 py-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+              <div className="px-4 py-3 rounded-2xl bg-rose-500/15 border border-rose-500/35 text-xs text-rose-300">
                 {errorMsg}
               </div>
             )}
 
-            {/* Formulário de Cadastro de Pessoa */}
-            {isAddOpen && (
-              <form
-                onSubmit={handleCreatePerson}
-                className="rounded-[24px] bg-white/[0.05] border border-white/[0.12] p-4 space-y-3"
-              >
-                <div className="flex items-center gap-2 text-xs font-bold text-white">
-                  <UserPlus className="w-4 h-4 text-[#ccff00]" />
-                  <span>Cadastrar nova pessoa</span>
-                </div>
-
-                <div className="space-y-2.5">
-                  <input
-                    type="text"
-                    placeholder="Nome completo *"
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    className="w-full h-11 px-3.5 rounded-2xl bg-black/50 border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#ccff00]/60"
-                    required
-                  />
-                  <input
-                    type="text"
-                    placeholder="Chave Pix (opcional)"
-                    value={newPixKey}
-                    onChange={(e) => setNewPixKey(e.target.value)}
-                    className="w-full h-11 px-3.5 rounded-2xl bg-black/50 border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#ccff00]/60"
-                  />
-                  <input
-                    type="tel"
-                    placeholder="Telefone (opcional)"
-                    value={newPhone}
-                    onChange={(e) => setNewPhone(e.target.value)}
-                    className="w-full h-11 px-3.5 rounded-2xl bg-black/50 border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#ccff00]/60"
-                  />
-                </div>
-
-                <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setIsAddOpen(false)}
-                    className="px-4 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-zinc-300 transition-colors cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSavingPerson || !newName.trim()}
-                    className="px-5 h-10 rounded-full bg-[#ccff00] hover:bg-[#d9ff33] text-black text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {isSavingPerson && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    Salvar pessoa
-                  </button>
-                </div>
-              </form>
-            )}
-
             {/* Filtros e Busca */}
             <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                {(
-                  [
-                    { id: "all", label: `Todos (${summaries.length})` },
-                    { id: "owing", label: `Devendo (${debtorsCount})` },
-                    {
-                      id: "settled",
-                      label: `Quitados (${summaries.length - debtorsCount})`,
-                    },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setFilter(tab.id)}
-                    className={`px-3.5 py-2 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                      filter === tab.id
-                        ? "bg-white text-black"
-                        : "bg-white/[0.06] text-zinc-400 hover:text-white"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                size="sm"
+                options={[
+                  { value: "all", label: `Todos (${summaries.length})` },
+                  { value: "owing", label: `Devendo (${debtorsCount})` },
+                  {
+                    value: "settled",
+                    label: `Quitados (${summaries.length - debtorsCount})`,
+                  },
+                ]}
+                value={filter}
+                onChange={(val) => setFilter(val)}
+              />
 
               {summaries.length > 3 && (
                 <div className="relative">
-                  <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-4 h-4 text-zinc-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Buscar por nome, Pix ou telefone..."
-                    className="w-full h-10 pl-10 pr-4 rounded-2xl bg-white/[0.05] border border-white/[0.08] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/25"
+                    className="w-full h-11 pl-10 pr-4 rounded-full liquid-glass-input text-xs text-white placeholder:text-zinc-500"
                   />
                 </div>
               )}
@@ -542,8 +613,8 @@ export function PeopleDetailsScreen({
 
             {/* Lista de Pessoas */}
             {filteredSummaries.length === 0 ? (
-              <div className="rounded-[28px] bg-white/[0.03] border border-white/[0.06] p-8 text-center flex flex-col items-center gap-2.5">
-                <div className="w-12 h-12 rounded-full bg-white/[0.06] flex items-center justify-center text-zinc-400">
+              <div className="rounded-[28px] liquid-glass-card p-8 text-center flex flex-col items-center gap-2.5">
+                <div className="w-12 h-12 rounded-full liquid-glass flex items-center justify-center text-zinc-400">
                   <Users className="w-6 h-6" />
                 </div>
                 <p className="text-sm font-semibold text-white">
@@ -563,8 +634,181 @@ export function PeopleDetailsScreen({
               </div>
             )}
           </div>
-        </div>
-      </div>
-    </Portal>
+
+          {/* Modal de Cadastro de Pessoa */}
+          <BottomSheetModal
+            isOpen={isAddOpen}
+            onClose={() => setIsAddOpen(false)}
+            ariaLabel="Cadastrar nova pessoa"
+            headerLeft={
+              <div className="flex items-center gap-2 text-sm font-bold text-white">
+                <UserPlus className="w-4 h-4 text-[#ccff00]" />
+                <span>Cadastrar nova pessoa</span>
+              </div>
+            }
+          >
+            <form onSubmit={handleCreatePerson} className="space-y-3.5">
+              <div className="space-y-2.5">
+                <input
+                  type="text"
+                  placeholder="Nome completo *"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-sm text-white placeholder:text-zinc-500"
+                  required
+                  autoFocus
+                />
+                <input
+                  type="text"
+                  placeholder="Chave Pix (opcional)"
+                  value={newPixKey}
+                  onChange={(e) => setNewPixKey(e.target.value)}
+                  className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-sm text-white placeholder:text-zinc-500"
+                />
+                <input
+                  type="tel"
+                  placeholder="Telefone (opcional)"
+                  value={newPhone}
+                  onChange={(e) => setNewPhone(e.target.value)}
+                  className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-sm text-white placeholder:text-zinc-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsAddOpen(false)}
+                  className="px-4 h-11 rounded-full liquid-glass-btn text-xs font-semibold text-zinc-300 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingPerson || !newName.trim()}
+                  className="px-5 h-11 rounded-full liquid-glass-btn-accent text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingPerson && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Salvar pessoa
+                </button>
+              </div>
+            </form>
+          </BottomSheetModal>
+
+          {/* Modal de Cobrança Pix BR Code em 1 toque */}
+          <BottomSheetModal
+            isOpen={Boolean(chargingEntry)}
+            onClose={() => {
+              setChargingPersonId(null);
+              setCopiedBrCode(false);
+            }}
+            ariaLabel="Cobrar via Pix"
+            headerLeft={
+              <div className="flex items-center gap-2 text-sm font-bold text-white min-w-0">
+                <QrCode className="w-4 h-4 text-[#ccff00] shrink-0" />
+                <span className="truncate">
+                  Cobrar {chargingEntry?.person.name ?? ""} via Pix
+                </span>
+              </div>
+            }
+          >
+            {chargingEntry && (
+              <div className="space-y-4">
+                <div className="p-3.5 rounded-2xl liquid-glass-surface-subtle flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">
+                      Valor exato devido
+                    </p>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      {chargingEntry.pendingCount}{" "}
+                      {chargingEntry.pendingCount === 1
+                        ? "item pendente"
+                        : "itens pendentes"}
+                    </p>
+                  </div>
+                  <span
+                    className={`text-xl font-black text-[#ccff00] tracking-tight shrink-0 ${
+                      isPrivacyHidden ? "balance-blur" : ""
+                    }`}
+                  >
+                    R$ {formatCurrency(chargingEntry.totalOwed)}
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="receiver-pix-key"
+                    className="block text-xs font-semibold text-zinc-300"
+                  >
+                    Sua chave Pix recebedora
+                  </label>
+                  <input
+                    id="receiver-pix-key"
+                    type="text"
+                    value={receiverPixKey}
+                    onChange={(e) => handleReceiverPixChange(e.target.value)}
+                    placeholder="CPF, e-mail, celular ou chave aleatória"
+                    className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-sm text-white placeholder:text-zinc-500"
+                  />
+                  <p className="text-[11px] text-zinc-500">
+                    Salva automaticamente como sua chave padrão neste dispositivo.
+                  </p>
+                </div>
+
+                {generatedPixBrCode ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-zinc-300">
+                        Pix Copia e Cola (EMVCo)
+                      </span>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#ccff00]/15 text-[#ccff00] border border-[#ccff00]/25">
+                        Valor travado
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-2xl liquid-glass-surface-subtle max-h-28 overflow-y-auto">
+                      <p className="text-[11px] font-mono text-zinc-300 break-all select-all leading-relaxed">
+                        {generatedPixBrCode}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-2xl liquid-glass-surface-subtle text-xs text-zinc-400 text-center">
+                    Informe sua chave Pix recebedora acima para gerar o BR Code de cobrança.
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={!generatedPixBrCode}
+                    onClick={handleCopyBrCode}
+                    className="flex-1 h-11 px-4 rounded-full liquid-glass-btn-accent text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    {copiedBrCode ? (
+                      <>
+                        <Check className="w-4 h-4" />
+                        BR Code copiado!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4" />
+                        Copiar Pix
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!whatsAppChargeUrl}
+                    onClick={handleSendWhatsApp}
+                    className="flex-1 h-11 px-4 rounded-full liquid-glass-btn text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <MessageCircle className="w-4 h-4 text-emerald-400" />
+                    Enviar no WhatsApp
+                  </button>
+                </div>
+              </div>
+            )}
+          </BottomSheetModal>
+    </OverlayScreenShell>
   );
 }

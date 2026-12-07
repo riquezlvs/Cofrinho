@@ -89,6 +89,7 @@ export interface ExtratoClientProps {
   onAskCofrinho?: () => void;
   onOpenMascot?: () => void;
   onOverlayChange?: (isOpen: boolean) => void;
+  externalTxOpenRequest?: { txId: string; nonce: number } | null;
 }
 
 type FilterType = "all" | "income" | "expense" | "payment";
@@ -450,7 +451,7 @@ export function SantanderIcon({ className = "w-8 h-8" }: { className?: string })
   );
 }
 
-export function CarteiraPierreIcon({ className = "w-8 h-8" }: { className?: string }) {
+export function CarteiraCofrinhoIcon({ className = "w-8 h-8" }: { className?: string }) {
   return (
     <div
       className={`${className} rounded-full bg-[#09090b] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden relative shadow-sm`}
@@ -646,6 +647,7 @@ export function ExtratoClient({
   onAskCofrinho,
   onOpenMascot,
   onOverlayChange,
+  externalTxOpenRequest,
 }: ExtratoClientProps) {
   const router = useRouter();
 
@@ -741,14 +743,24 @@ export function ExtratoClient({
     setTxFeedbackToast({ type, message });
   }, []);
 
-  const handleOpenTransactionDetail = (tx: ExtratoTransaction) => {
+  const handleOpenTransactionDetail = useCallback((tx: ExtratoTransaction) => {
     setSelectedTx(tx);
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       url.searchParams.set("tx", tx.id);
       window.history.pushState({ modal: "txDetail", txId: tx.id }, "", url.toString());
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!externalTxOpenRequest?.txId) return;
+    const found = transactions.find((t) => t.id === externalTxOpenRequest.txId);
+    if (found) {
+      queueMicrotask(() => {
+        handleOpenTransactionDetail(found);
+      });
+    }
+  }, [externalTxOpenRequest, transactions, handleOpenTransactionDetail]);
 
   const handleCloseTransactionDetail = () => {
     setSelectedTx(null);
@@ -2320,7 +2332,7 @@ export function ExtratoClient({
       {/* TELA DE NOVA TRANSAÇÃO */}
       {isNewTxModalOpen && (
         <Portal>
-          <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
+          <div className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
             <div className="w-full max-w-full sm:max-w-[460px] h-[100dvh] max-h-[100dvh] bg-black text-white flex flex-col animate-in slide-in-from-bottom duration-300 overflow-hidden sm:border-x sm:border-white/10 sm:shadow-2xl relative">
               {/* Header fixo no topo */}
           <div className="shrink-0 px-5 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-3 border-b border-white/[0.08] relative flex items-center justify-center bg-black z-10">
@@ -3103,7 +3115,7 @@ export function ExtratoClient({
       {/* TELA DE SELEÇÃO DE CATEGORIAS (Fiel à imagem em anexo) */}
       {isCategoryPickerOpen && (
         <Portal>
-          <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
+          <div className="fixed inset-0 z-[150] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
             <div className="w-full max-w-full sm:max-w-[460px] h-[100dvh] max-h-[100dvh] bg-black text-white flex flex-col p-5 sm:p-6 animate-in slide-in-from-bottom duration-300 overflow-hidden pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:border-x sm:border-white/10 sm:shadow-2xl relative">
               {/* Header com botão Fechar X circular na direita */}
           <div className="flex items-center justify-end pt-1 pb-3">
@@ -3281,7 +3293,7 @@ export function ExtratoClient({
       {/* Modal / Tela de Filtros - Adaptado fielmente às imagens de referência */}
       {isFilterSheetOpen && (
         <Portal>
-          <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
+          <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
             <div className="w-full max-w-full sm:max-w-[460px] h-[100dvh] max-h-[100dvh] bg-black text-white flex flex-col justify-between animate-in slide-in-from-bottom duration-300 overflow-hidden sm:border-x sm:border-white/10 sm:shadow-2xl relative">
               {/* Header Fixo com Título Filtros e botão circular X à direita */}
           <div className="flex items-center justify-between px-5 sm:px-6 pt-[max(1.25rem,env(safe-area-inset-top))] pb-3 shrink-0 bg-black border-b border-white/[0.08] z-20">
@@ -3576,7 +3588,7 @@ export function ExtratoClient({
         const selectedAccount =
           selectedTx.accountName ||
           selectedTx.accountOrCard ||
-          (selectedTx.paymentMethod === "cash" ? "Dinheiro em Espécie" : "Carteira Pierre");
+          (selectedTx.paymentMethod === "cash" ? "Dinheiro em Espécie" : "Carteira Cofrinho");
         const hasInstallments = Boolean(
           selectedTx.installmentTotal && selectedTx.installmentTotal > 1
         );
@@ -3738,7 +3750,7 @@ export function ExtratoClient({
 
         return (
           <Portal>
-            <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
+            <div className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
               <div className="w-full max-w-full sm:max-w-[460px] h-[100dvh] max-h-[100dvh] bg-black text-white flex flex-col animate-in slide-in-from-right duration-200 overflow-hidden sm:border-x sm:border-white/10 sm:shadow-2xl relative">
                 {/* Top Bar Fixo no topo com botões arredondados e liquid glass */}
                 <div className="shrink-0 flex items-center justify-between w-full px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 border-b border-white/[0.08] bg-black z-20">
@@ -4110,8 +4122,8 @@ export function ExtratoClient({
 
             {/* Modal de Confirmação de Exclusão */}
             {isConfirmDeleteOpen && (
-              <div className="fixed inset-0 z-[130] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
-                <div className="w-full max-w-sm bg-[#141418] border border-rose-500/30 rounded-[32px] p-6 flex flex-col gap-4 text-white shadow-2xl">
+              <div className="fixed inset-0 z-[140] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in">
+                <div className="w-full max-w-sm liquid-glass-sheet border border-rose-500/35 rounded-[32px] p-6 flex flex-col gap-4 text-white shadow-2xl">
                   <div className="flex items-center gap-3">
                     <div className="w-12 h-12 rounded-full bg-rose-500/20 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0 shadow-md">
                       <Trash2 className="w-6 h-6 stroke-[2]" />
@@ -4454,7 +4466,7 @@ export function ExtratoClient({
               };
 
               return (
-                <div className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
+                <div className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
                   <div className="w-full max-w-full sm:max-w-[460px] h-[100dvh] max-h-[100dvh] bg-black text-white flex flex-col animate-in slide-in-from-bottom duration-200 overflow-hidden sm:border-x sm:border-white/10 sm:shadow-2xl relative">
                     {/* Header com botão fechar circular na direita */}
                     <div className="shrink-0 flex items-center justify-between w-full px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-1 bg-black z-20">
@@ -5272,7 +5284,7 @@ export function ExtratoClient({
 
   return (
     <main
-      className="w-full max-w-full sm:max-w-[440px] md:max-w-[460px] min-h-screen bg-[#09090b] text-white flex flex-col relative shadow-2xl sm:my-6 sm:rounded-[44px] sm:border sm:border-zinc-800/80 sm:overflow-clip"
+      className="w-full max-w-full sm:max-w-[440px] md:max-w-[460px] min-h-screen bg-black text-white flex flex-col relative shadow-2xl sm:my-6 sm:rounded-[44px] sm:border sm:border-zinc-800/80 sm:overflow-clip"
       data-purpose="cofrinho-extrato-view"
     >
       {content}
@@ -5281,11 +5293,11 @@ export function ExtratoClient({
       <FloatingCofrinhoDock
         hidden={isAnyOverlayOpen}
         activeTab="extrato"
-        onAskCofrinho={onAskCofrinho || (() => console.log("Pergunte ao Pierre"))}
+        onAskCofrinho={onAskCofrinho || (() => console.log("Pergunte ao Cofrinho"))}
         onNavigateHome={() => (onNavigateToHome ? onNavigateToHome() : router.push("/"))}
         onTransfer={() => console.log("Já está no extrato")}
-        onOpenMascot={onOpenMascot || (() => console.log("Mascote Pierre"))}
-        placeholder="Pergunte ao Pierre"
+        onOpenMascot={onOpenMascot || (() => console.log("Mascote Cofrinho"))}
+        placeholder="Pergunte ao Cofrinho"
       />
     </main>
   );

@@ -149,18 +149,18 @@ export function BentoDashboardGrid({
   totalMonthSpent,
   topCategoryName = "Alimentação",
   cashFlow = {
-    income: 1250.0,
-    expense: 2539.9,
-    balance: -1289.9,
+    income: 0,
+    expense: 0,
+    balance: 0,
   },
   installments = {
-    totalRemaining: 2510.5,
-    activeCount: 1,
-    nextBillAmount: 251.05,
+    totalRemaining: 0,
+    activeCount: 0,
+    nextBillAmount: 0,
   },
   investments: _investments = {
-    total: 12450.0,
-    profitability: 1.15,
+    total: 0,
+    profitability: 0,
   },
   onWidgetClick,
   onAddWidgets,
@@ -313,6 +313,24 @@ export function BentoDashboardGrid({
         {/* Widget 4: Parcelamentos (Middle Right) */}
         {(() => {
           const hasData = installments.totalRemaining > 0 && installments.activeCount > 0;
+          const baseDate = new Date();
+          const next6MonthPrefixes = Array.from({ length: 6 }, (_, offset) => {
+            const d = new Date(baseDate.getFullYear(), baseDate.getMonth() + offset, 1);
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+          });
+          const monthlyTotals = next6MonthPrefixes.map((prefix) =>
+            allTransactions
+              .filter(
+                (tx) =>
+                  !tx.isHidden &&
+                  (tx.installmentTotal || 1) > 1 &&
+                  tx.status === "pending" &&
+                  (tx.dateGroup || tx.transactionDate || "").startsWith(prefix)
+              )
+              .reduce((sum, tx) => sum + Number(tx.amount || 0), 0)
+          );
+          const maxMonthlyTotal = Math.max(...monthlyTotals, 0);
+
           return (
             <div
               onClick={() => onWidgetClick?.("parcelamentos")}
@@ -333,13 +351,24 @@ export function BentoDashboardGrid({
               {hasData ? (
                 <>
                   <div className="py-2 flex items-end gap-1.5 h-10">
-                    {[100, 82, 68, 52, 38, 24].map((h, idx) => (
-                      <div
-                        key={idx}
-                        className="flex-1 rounded-full bg-purple-400/75 group-hover:bg-purple-400 transition-all duration-300"
-                        style={{ height: `${h}%` }}
-                      />
-                    ))}
+                    {monthlyTotals.map((val, idx) => {
+                      const heightPct =
+                        maxMonthlyTotal > 0 && val > 0
+                          ? Math.max(12, Math.round((val / maxMonthlyTotal) * 100))
+                          : 6;
+                      return (
+                        <div
+                          key={next6MonthPrefixes[idx]}
+                          className={`flex-1 rounded-full transition-all duration-300 ${
+                            val > 0
+                              ? "bg-purple-400/75 group-hover:bg-purple-400"
+                              : "bg-white/10"
+                          }`}
+                          style={{ height: `${heightPct}%` }}
+                          title={`${next6MonthPrefixes[idx]}: R$ ${formatCurrency(val)}`}
+                        />
+                      );
+                    })}
                   </div>
 
                   <div className="flex flex-col gap-0.5 pt-1">

@@ -11,6 +11,7 @@ interface RecentTransactionsCardProps {
   recentTransactions?: Transaction[];
   isPrivacyHidden: boolean;
   onOpenExtrato?: () => void;
+  onSelectTransaction?: (txId: string) => void;
 }
 
 const MONTH_NAMES_LOWER = [
@@ -63,6 +64,7 @@ export function RecentTransactionsCard({
   recentTransactions = [],
   isPrivacyHidden,
   onOpenExtrato,
+  onSelectTransaction,
 }: RecentTransactionsCardProps) {
   const latestThree = useMemo(() => {
     if (allTransactions.length > 0) {
@@ -130,7 +132,27 @@ export function RecentTransactionsCard({
       {latestThree.length > 0 ? (
         <div className="flex flex-col gap-4">
           {latestThree.map((tx) => (
-            <div key={tx.id} className="flex items-center justify-between gap-3">
+            <div
+              key={tx.id}
+              onClick={(e) => {
+                if (onSelectTransaction) {
+                  e.stopPropagation();
+                  onSelectTransaction(tx.id);
+                }
+              }}
+              role={onSelectTransaction ? "button" : undefined}
+              tabIndex={onSelectTransaction ? 0 : undefined}
+              onKeyDown={(e) => {
+                if (onSelectTransaction && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelectTransaction(tx.id);
+                }
+              }}
+              className={`flex items-center justify-between gap-3 rounded-2xl -mx-2 px-2 py-1.5 transition-colors ${
+                onSelectTransaction ? "hover:bg-white/[0.06] cursor-pointer" : ""
+              }`}
+            >
               <div className="flex items-center gap-3.5 min-w-0 flex-1">
                 <div className="relative shrink-0">
                   <TransactionIcon

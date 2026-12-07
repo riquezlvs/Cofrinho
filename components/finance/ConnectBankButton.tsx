@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { Landmark, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
+import { Landmark, Loader2, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
 
 const PluggyConnect = dynamic(
   () => import("react-pluggy-connect").then((mod) => mod.PluggyConnect),
@@ -17,15 +17,51 @@ interface ConnectBankButtonProps {
 export function ConnectBankButton({ onConnected }: ConnectBankButtonProps) {
   const router = useRouter();
   const [connectToken, setConnectToken] = useState<string | null>(null);
-  const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "loading" | "syncing" | "success" | "error">("idle");
   const [message, setMessage] = useState<string | null>(null);
+
+  const handleManualSync = async () => {
+    setStatus("syncing");
+    setMessage(null);
+    try {
+      const res = await fetch("/api/open-finance/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshFromBank: true }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        syncedConnections?: number;
+        transactionsCount?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setStatus("error");
+        setMessage(data.error ?? "Erro ao sincronizar Open Finance.");
+        return;
+      }
+      if (!data.syncedConnections) {
+        setStatus("error");
+        setMessage("Nenhum banco conectado via Open Finance para sincronizar.");
+        return;
+      }
+      setStatus("success");
+      setMessage(
+        `Sincronizado! ${data.transactionsCount ?? 0} lançamentos verificados.`
+      );
+      router.refresh();
+      onConnected?.();
+    } catch {
+      setStatus("error");
+      setMessage("Erro de rede ao sincronizar Open Finance.");
+    }
+  };
 
   const handleConnect = async () => {
     setStatus("loading");
     setMessage(null);
 
     try {
-      const res = await fetch("/api/connect-token", {
+      const res = await fetch("/api/open-finance/connect-token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
@@ -53,8 +89,8 @@ export function ConnectBankButton({ onConnected }: ConnectBankButtonProps) {
       <button
         type="button"
         onClick={() => void handleConnect()}
-        disabled={status === "loading"}
-        className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-[#ccff00] text-black font-semibold text-sm hover:brightness-110 disabled:opacity-50 transition cursor-pointer"
+        disabled={status === "loading" || status === "syncing"}
+        className="w-full flex items-center justify-center gap-2 px-4 py-3.5 rounded-full liquid-glass-btn-accent font-semibold text-sm disabled:opacity-50 cursor-pointer"
       >
         {status === "loading" ? (
           <Loader2 className="w-4 h-4 animate-spin" />
@@ -66,10 +102,20 @@ export function ConnectBankButton({ onConnected }: ConnectBankButtonProps) {
           : "Conectar banco via Open Finance"}
       </button>
 
+      <button
+        type="button"
+        onClick={() => void handleManualSync()}
+        disabled={status === "loading" || status === "syncing"}
+        className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-full liquid-glass-btn text-zinc-200 font-medium text-xs disabled:opacity-50 cursor-pointer"
+      >
+        <RefreshCw className={`w-3.5 h-3.5 ${status === "syncing" ? "animate-spin" : ""}`} />
+        {status === "syncing" ? "Sincronizando compras..." : "Sincronizar Open Finance agora"}
+      </button>
+
       {connectToken && (
         <PluggyConnect
           connectToken={connectToken}
-          includeSandbox={true}
+          includeSandbox={process.env.NODE_ENV !== "production"}
           onSuccess={async (itemData) => {
             setConnectToken(null);
             setStatus("loading");
@@ -115,9 +161,9 @@ export function ConnectBankButton({ onConnected }: ConnectBankButtonProps) {
 
       {message && (
         <div
-          className={`flex items-center gap-2 text-xs px-3 py-2 rounded-xl border ${
+          className={`flex items-center gap-2 text-xs px-3.5 py-2.5 rounded-2xl border ${
             status === "error"
-              ? "bg-red-500/10 border-red-500/30 text-red-300"
+              ? "bg-rose-500/15 border-rose-500/35 text-rose-300"
               : "bg-[#ccff00]/10 border-[#ccff00]/30 text-[#ccff00]"
           }`}
         >

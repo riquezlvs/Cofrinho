@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { TopHeader, SegmentedFilterPills, SegmentType } from "@/components/finance/TopHeader";
 import { BankCardsCarousel } from "@/components/finance/BankCardsCarousel";
@@ -15,6 +15,15 @@ import { PeopleDetailsScreen } from "@/components/finance/PeopleDetailsScreen";
 import { RecentTransactionsCard } from "@/components/finance/RecentTransactionsCard";
 import { FloatingCofrinhoDock } from "@/components/finance/FloatingCofrinhoDock";
 import { CardsTabClient } from "@/components/finance/CardsTabClient";
+import { InvestmentsTabClient } from "@/components/finance/InvestmentsTabClient";
+import { TimeMachineScreen } from "@/components/finance/TimeMachineScreen";
+import { EventsModeScreen } from "@/components/finance/EventsModeScreen";
+import { OpenFinanceRadarCard } from "@/components/finance/OpenFinanceRadarCard";
+import { CofrinhoWrappedScreen } from "@/components/finance/CofrinhoWrappedScreen";
+import { PredictiveAlertsCenter } from "@/components/finance/PredictiveAlertsCenter";
+import { GoalsScreen } from "@/components/finance/GoalsScreen";
+import { BottomSheetModal } from "@/components/ui/BottomSheetModal";
+import { computePredictiveAlerts } from "@/lib/wrappedAndAlerts";
 import {
   DashboardData,
   CreditCardSummary,
@@ -25,7 +34,7 @@ import {
   ExtratoCategory,
   Person,
 } from "@/types/finance";
-import { TrendingUp } from "lucide-react";
+import { Clock, PiggyBank, Plane, Sparkles } from "lucide-react";
 
 export interface DashboardClientProps {
   initialData: DashboardData;
@@ -39,6 +48,9 @@ export interface DashboardClientProps {
   onNavigateToFluxo?: () => void;
   onAskCofrinho?: () => void;
   onOpenMascot?: () => void;
+  onSelectTransaction?: (txId: string) => void;
+  onOpenGoals?: () => void;
+  onOpenProfile?: () => void;
 }
 
 export function DashboardClient({
@@ -53,6 +65,9 @@ export function DashboardClient({
   onNavigateToFluxo,
   onAskCofrinho,
   onOpenMascot,
+  onSelectTransaction,
+  onOpenGoals,
+  onOpenProfile,
 }: DashboardClientProps) {
   const router = useRouter();
   const [internalPrivacy, setInternalPrivacy] = useState(false);
@@ -65,7 +80,13 @@ export function DashboardClient({
   const [isMonthlySpendingDetailsOpen, setIsMonthlySpendingDetailsOpen] = useState(false);
   const [isSpendingDetailsOpen, setIsSpendingDetailsOpen] = useState(false);
   const [isPeopleDetailsOpen, setIsPeopleDetailsOpen] = useState(false);
+  const [isTimeMachineOpen, setIsTimeMachineOpen] = useState(false);
+  const [isEventsOpen, setIsEventsOpen] = useState(false);
+  const [isWrappedOpen, setIsWrappedOpen] = useState(false);
+  const [isAlertsOpen, setIsAlertsOpen] = useState(false);
+  const [isLocalGoalsOpen, setIsLocalGoalsOpen] = useState(false);
   const [extraPeople, setExtraPeople] = useState<Person[]>([]);
+  const [deletedPersonIds, setDeletedPersonIds] = useState<Set<string>>(() => new Set());
   const [settledSplitKeys, setSettledSplitKeys] = useState<Set<string>>(() => new Set());
   const [cardLimitsModalTab, setCardLimitsModalTab] = useState<CardLimitsTab | null>(null);
   const [subscriptionsState, setSubscriptionsState] = useState<SubscriptionSummary>(
@@ -76,25 +97,52 @@ export function DashboardClient({
   const greetingRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  const peopleList: Person[] = [
-    ...initialPeople,
-    ...extraPeople.filter((extra) => !initialPeople.some((p) => p.id === extra.id)),
-  ];
+  const peopleList: Person[] = useMemo(
+    () =>
+      [
+        ...initialPeople,
+        ...extraPeople.filter((extra) => !initialPeople.some((p) => p.id === extra.id)),
+      ].filter((p) => !deletedPersonIds.has(p.id)),
+    [initialPeople, extraPeople, deletedPersonIds]
+  );
 
-  const transactionsWithSettledSplits: ExtratoTransaction[] = (allTransactions || []).map((tx) => {
-    if (!tx.splits || tx.splits.length === 0 || settledSplitKeys.size === 0) {
-      return tx;
-    }
-    return {
-      ...tx,
-      splits: tx.splits.map((sp) => {
-        const isLocallySettled =
-          settledSplitKeys.has(`${sp.personId}:ALL`) ||
-          settledSplitKeys.has(`${sp.personId}:${tx.id}`);
-        return isLocallySettled ? { ...sp, isPaid: true } : sp;
+  const transactionsWithSettledSplits: ExtratoTransaction[] = useMemo(
+    () =>
+      (allTransactions || []).map((tx) => {
+        if (
+          !tx.splits ||
+          tx.splits.length === 0 ||
+          (settledSplitKeys.size === 0 && deletedPersonIds.size === 0)
+        ) {
+          return tx;
+        }
+        return {
+          ...tx,
+          splits: tx.splits
+            .filter((sp) => !deletedPersonIds.has(sp.personId))
+            .map((sp) => {
+              const isLocallySettled =
+                settledSplitKeys.has(`${sp.personId}:ALL`) ||
+                settledSplitKeys.has(`${sp.personId}:${tx.id}`);
+              return isLocallySettled ? { ...sp, isPaid: true } : sp;
+            }),
+        };
       }),
-    };
-  });
+    [allTransactions, settledSplitKeys, deletedPersonIds]
+  );
+
+  const predictiveAlerts = useMemo(
+    () => computePredictiveAlerts(initialData, transactionsWithSettledSplits, peopleList),
+    [initialData, transactionsWithSettledSplits, peopleList]
+  );
+
+  const handleOpenGoals = () => {
+    if (onOpenGoals) {
+      onOpenGoals();
+    } else {
+      setIsLocalGoalsOpen(true);
+    }
+  };
 
   const userName = initialData.userName || "João";
 
@@ -134,7 +182,7 @@ export function DashboardClient({
     if (onAskCofrinho) {
       onAskCofrinho();
     } else {
-      console.log("Acionar assistente IA Pierre");
+      console.log("Acionar assistente IA Cofrinho");
     }
   };
 
@@ -264,7 +312,9 @@ export function DashboardClient({
         showNameInHeader={isGreetingScrolledOut}
         isPrivacyHidden={isPrivacyHidden}
         onTogglePrivacy={handleTogglePrivacy}
-        onOpenProfile={() => console.log("Abrir perfil")}
+        onOpenProfile={onOpenProfile}
+        alertsCount={predictiveAlerts.length}
+        onOpenAlerts={() => setIsAlertsOpen(true)}
       />
 
       {/* Main Content Area com scroll nativo e espaçamento otimizado para celulares reais */}
@@ -288,18 +338,8 @@ export function DashboardClient({
             onOpenExtratoWithCard={() => handleNavigateExtrato()}
           />
         ) : selectedSegment === "investimentos" ? (
-          /* ABA 2: INVESTIMENTOS (Placeholder Elegante) */
-          <div className="w-full rounded-[30px] liquid-glass p-8 text-center flex flex-col items-center justify-center gap-3 border border-white/10 shadow-2xl">
-            <div className="w-14 h-14 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-lime-400">
-              <TrendingUp className="w-7 h-7 stroke-[2]" />
-            </div>
-            <div className="space-y-1">
-              <h3 className="text-base font-bold text-white">Investimentos & Metas</h3>
-              <p className="text-xs text-zinc-400 max-w-[260px] mx-auto">
-                Em breve: acompanhe rendimentos automáticos de cofrinhos, reservas de emergência e fundos.
-              </p>
-            </div>
-          </div>
+          /* ABA 2: INVESTIMENTOS (Open Finance) */
+          <InvestmentsTabClient isPrivacyHidden={isPrivacyHidden} />
         ) : (
           /* ABA 3: CONTAS (Visão Inicial Padrão) */
           <>
@@ -309,6 +349,50 @@ export function DashboardClient({
                 Boa tarde, {userName}
               </h1>
             </div>
+
+            {/* Faixa Liquid Glass: Ferramentas Inteligentes */}
+            <section className="flex flex-col gap-2" aria-label="Ferramentas Inteligentes">
+              <div className="flex items-center gap-1.5 px-0.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#ccff00]" />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  Ferramentas Inteligentes
+                </span>
+              </div>
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setIsTimeMachineOpen(true)}
+                  className="liquid-glass-pill liquid-glass-interactive shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white cursor-pointer min-h-[38px]"
+                >
+                  <Clock className="w-3.5 h-3.5 text-[#ccff00]" />
+                  Simulador
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsEventsOpen(true)}
+                  className="liquid-glass-pill liquid-glass-interactive shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white cursor-pointer min-h-[38px]"
+                >
+                  <Plane className="w-3.5 h-3.5 text-sky-300" />
+                  Viagens
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsWrappedOpen(true)}
+                  className="liquid-glass-pill liquid-glass-interactive shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white cursor-pointer min-h-[38px] border-[#ccff00]/30"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#ccff00]" />
+                  Wrapped
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenGoals}
+                  className="liquid-glass-pill liquid-glass-interactive shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white cursor-pointer min-h-[38px]"
+                >
+                  <PiggyBank className="w-3.5 h-3.5 text-emerald-300" />
+                  Cofrinhos
+                </button>
+              </div>
+            </section>
 
             {/* 1. Cartão com Conectar Bancos + Total em Faturas (Refletindo dados do Supabase) */}
             <BankCardsCarousel
@@ -328,6 +412,15 @@ export function DashboardClient({
               allTransactions={allTransactions}
               isPrivacyHidden={isPrivacyHidden}
               onOpenDetails={() => setIsMonthlySpendingDetailsOpen(true)}
+            />
+
+            {/* 3. Radar Inteligente Pós-Sync do Open Finance */}
+            <OpenFinanceRadarCard
+              allTransactions={transactionsWithSettledSplits}
+              people={peopleList}
+              isPrivacyHidden={isPrivacyHidden}
+              onActionComplete={() => router.refresh()}
+              onSelectTransaction={onSelectTransaction}
             />
 
             {/* 4. Grid Bento de Widgets (Categorias, Fluxo de Caixa, Limite Usado, Parcelamentos, Fatura, Assinaturas, Gastos por Categoria) */}
@@ -356,6 +449,7 @@ export function DashboardClient({
               recentTransactions={initialData.recentTransactions || []}
               isPrivacyHidden={isPrivacyHidden}
               onOpenExtrato={handleNavigateExtrato}
+              onSelectTransaction={onSelectTransaction}
             />
 
             {/* Insight / Notificação sutil com efeito Liquid Glass */}
@@ -365,43 +459,6 @@ export function DashboardClient({
                 R$ {formatCurrency(totalAccountsBalance)} parado poderia render mais em um cofrinho
               </span>
             </div>
-            {/* Tela de Detalhes de Gastos do Mês (Evolução Temporal, Estabelecimentos e Categorias) */}
-      <MonthlySpendingDetailsScreen
-        isOpen={isMonthlySpendingDetailsOpen}
-        onClose={() => setIsMonthlySpendingDetailsOpen(false)}
-        allTransactions={allTransactions}
-        fallbackTotalSpent={initialData.monthOverview.totalSpent}
-        isPrivacyHidden={isPrivacyHidden}
-        onTogglePrivacy={handleTogglePrivacy}
-        onOpenCategorySpending={() => setIsSpendingDetailsOpen(true)}
-      />
-
-      {/* Tela de Detalhes de Gastos por Categoria (Categorias e Grupos) */}
-      <SpendingDetailsScreen
-        isOpen={isSpendingDetailsOpen}
-        onClose={() => setIsSpendingDetailsOpen(false)}
-        allTransactions={allTransactions}
-        allCategories={allCategories}
-        fallbackTotalSpent={initialData.monthOverview.totalSpent}
-        fallbackCategories={initialData.monthOverview.categories}
-        isPrivacyHidden={isPrivacyHidden}
-        onTogglePrivacy={handleTogglePrivacy}
-        onViewExtrato={handleNavigateExtrato}
-      />
-      {/* Tela de Detalhes de Faturas, Parcelas e Limites */}
-      {cardLimitsModalTab !== null && (
-        <CardLimitsDetailsScreen
-          key={cardLimitsModalTab}
-          isOpen={true}
-          initialTab={cardLimitsModalTab}
-          onClose={() => setCardLimitsModalTab(null)}
-          cards={cards}
-          installments={initialData.installments}
-          allTransactions={allTransactions}
-          isPrivacyHidden={isPrivacyHidden}
-          onTogglePrivacy={handleTogglePrivacy}
-        />
-      )}
     </>
         )}
       </div>
@@ -416,6 +473,7 @@ export function DashboardClient({
         isPrivacyHidden={isPrivacyHidden}
         onTogglePrivacy={handleTogglePrivacy}
         onViewAllTransactions={handleNavigateExtrato}
+        onSelectTransaction={onSelectTransaction}
         onAccountAdded={(newAcc) => {
           setExtraAccounts((prev) => [...prev, newAcc]);
           router.refresh();
@@ -431,6 +489,7 @@ export function DashboardClient({
         recentTransactions={initialData.recentTransactions || []}
         isPrivacyHidden={isPrivacyHidden}
         onTogglePrivacy={handleTogglePrivacy}
+        onSelectTransaction={onSelectTransaction}
         onSubscriptionAdded={(newItem: SubscriptionItem) => {
           setSubscriptionsState((prev) => {
             const nextItems = [...(prev.items || []), newItem].sort(
@@ -498,6 +557,7 @@ export function DashboardClient({
           allTransactions={allTransactions}
           isPrivacyHidden={isPrivacyHidden}
           onTogglePrivacy={handleTogglePrivacy}
+          onSelectTransaction={onSelectTransaction}
         />
       )}
 
@@ -509,8 +569,24 @@ export function DashboardClient({
         allTransactions={transactionsWithSettledSplits}
         isPrivacyHidden={isPrivacyHidden}
         onTogglePrivacy={handleTogglePrivacy}
+        onSelectTransaction={onSelectTransaction}
         onPersonAdded={(newPerson) => {
+          setDeletedPersonIds((prev) => {
+            if (!prev.has(newPerson.id)) return prev;
+            const next = new Set(prev);
+            next.delete(newPerson.id);
+            return next;
+          });
           setExtraPeople((prev) => [...prev, newPerson]);
+          router.refresh();
+        }}
+        onPersonDeleted={(personId) => {
+          setDeletedPersonIds((prev) => {
+            const next = new Set(prev);
+            next.add(personId);
+            return next;
+          });
+          setExtraPeople((prev) => prev.filter((p) => p.id !== personId));
           router.refresh();
         }}
         onSplitsSettled={(personId, transactionId) => {
@@ -522,6 +598,62 @@ export function DashboardClient({
           router.refresh();
         }}
       />
+
+      {/* Máquina do Tempo Financeira ("E se..." + Melhor Cartão) */}
+      <TimeMachineScreen
+        isOpen={isTimeMachineOpen}
+        onClose={() => setIsTimeMachineOpen(false)}
+        accounts={accountsWithPercentages}
+        cards={cards}
+        subscriptions={subscriptionsState}
+        allTransactions={transactionsWithSettledSplits}
+        totalAccountsBalance={totalAccountsBalance}
+        monthlyIncome={initialData.cashFlow?.income}
+        isPrivacyHidden={isPrivacyHidden}
+        onTogglePrivacy={handleTogglePrivacy}
+      />
+
+      {/* Modo Viagem & Eventos */}
+      <EventsModeScreen
+        isOpen={isEventsOpen}
+        onClose={() => setIsEventsOpen(false)}
+        allTransactions={transactionsWithSettledSplits}
+        isPrivacyHidden={isPrivacyHidden}
+        onTogglePrivacy={handleTogglePrivacy}
+        onSelectTransaction={onSelectTransaction}
+      />
+
+      {/* Cofrinho Wrapped Mensal */}
+      <CofrinhoWrappedScreen
+        isOpen={isWrappedOpen}
+        onClose={() => setIsWrappedOpen(false)}
+        dashboardData={initialData}
+        allTransactions={transactionsWithSettledSplits}
+        isPrivacyHidden={isPrivacyHidden}
+      />
+
+      {/* Central de Alertas Preditivos */}
+      <PredictiveAlertsCenter
+        isOpen={isAlertsOpen}
+        onClose={() => setIsAlertsOpen(false)}
+        alerts={predictiveAlerts}
+        isPrivacyHidden={isPrivacyHidden}
+        onOpenWrapped={() => {
+          setIsAlertsOpen(false);
+          setIsWrappedOpen(true);
+        }}
+      />
+
+      {/* Fallback de Metas quando DashboardClient é usado fora do CofrinhoAppShell */}
+      {!onOpenGoals && (
+        <BottomSheetModal
+          isOpen={isLocalGoalsOpen}
+          onClose={() => setIsLocalGoalsOpen(false)}
+          ariaLabel="Metas e Cofrinhos"
+        >
+          <GoalsScreen initialGoals={[]} onClose={() => setIsLocalGoalsOpen(false)} />
+        </BottomSheetModal>
+      )}
     </>
   );
 

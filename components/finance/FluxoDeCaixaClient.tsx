@@ -11,6 +11,7 @@ export interface FluxoDeCaixaClientProps {
   onTogglePrivacy?: () => void;
   onNavigateHome: () => void;
   onNavigateToExtrato?: () => void;
+  onSelectTransaction?: (txId: string) => void;
 }
 
 type TabType = "geral" | "entradas" | "saidas";
@@ -64,6 +65,7 @@ export function FluxoDeCaixaClient({
   onTogglePrivacy,
   onNavigateHome,
   onNavigateToExtrato,
+  onSelectTransaction,
 }: FluxoDeCaixaClientProps) {
   const [activeTab, setActiveTab] = useState<TabType>("geral");
   const [activePeriod, setActivePeriod] = useState<PeriodType>("mes");
@@ -735,7 +737,18 @@ export function FluxoDeCaixaClient({
                 return (
                   <div
                     key={tx.id}
-                    className="flex items-center justify-between p-3.5 rounded-2xl liquid-glass border border-white/[0.08] hover:border-white/20 transition-all duration-200 group"
+                    onClick={() => onSelectTransaction?.(tx.id)}
+                    role={onSelectTransaction ? "button" : undefined}
+                    tabIndex={onSelectTransaction ? 0 : undefined}
+                    onKeyDown={(e) => {
+                      if (onSelectTransaction && (e.key === "Enter" || e.key === " ")) {
+                        e.preventDefault();
+                        onSelectTransaction(tx.id);
+                      }
+                    }}
+                    className={`flex items-center justify-between p-3.5 rounded-2xl liquid-glass border border-white/[0.08] hover:border-white/20 transition-all duration-200 group ${
+                      onSelectTransaction ? "cursor-pointer active:scale-[0.99]" : ""
+                    }`}
                   >
                     {/* Ícone e Textos de Detalhes */}
                     <div className="flex items-center gap-3 min-w-0">

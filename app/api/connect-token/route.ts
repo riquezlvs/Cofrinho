@@ -1,32 +1,30 @@
-import { PluggyClient } from "pluggy-sdk";
+import { NextResponse } from "next/server";
+import { recordSecurityEvent } from "@/lib/security/audit";
 
-export async function POST(req: Request) {
-  const clientId = process.env.CLIENT_ID || process.env.PLUGGY_CLIENT_ID;
-  const clientSecret = process.env.CLIENT_SECRET || process.env.PLUGGY_CLIENT_SECRET;
-
-  if (!clientId || !clientSecret) {
-    return Response.json(
-      {
-        error:
-          "Missing CLIENT_ID or CLIENT_SECRET in environment variables (.env).",
-      },
-      { status: 500 }
-    );
-  }
-
-  const pluggy = new PluggyClient({
-    clientId,
-    clientSecret,
+async function handleLegacyRoute(req: Request) {
+  await recordSecurityEvent({
+    category: "suspicious_activity",
+    eventType: "legacy_connect_token_access",
+    severity: "warning",
+    title: "Acesso à rota legada /api/connect-token bloqueado",
+    summary:
+      "Uma requisição foi bloqueada na rota legada descontinuada /api/connect-token.",
+    req,
   });
 
-  const body = (await req.json().catch(() => ({}))) as {
-    clientUserId?: string;
-  };
-
-  const connectToken = await pluggy.createConnectToken(
-    undefined,
-    body.clientUserId ? { clientUserId: body.clientUserId } : undefined
+  return NextResponse.json(
+    {
+      error:
+        "Este endpoint foi descontinuado. Utilize /api/open-finance/connect-token.",
+    },
+    { status: 410 }
   );
+}
 
-  return Response.json({ accessToken: connectToken.accessToken });
+export async function POST(req: Request) {
+  return handleLegacyRoute(req);
+}
+
+export async function GET(req: Request) {
+  return handleLegacyRoute(req);
 }

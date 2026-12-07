@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { AuthError, requireAuth } from "@/lib/auth/session";
 import {
   createPluggyConnectToken,
   isPluggyConfigured,
 } from "@/lib/openFinance";
+import { checkRateLimit } from "@/lib/security/rateLimit";
+import { recordSecurityEvent } from "@/lib/security/audit";
 
-export async function POST() {
+export async function POST(req: Request) {
   try {
     if (!isPluggyConfigured()) {
       return NextResponse.json(
@@ -17,29 +19,48 @@ export async function POST() {
       );
     }
 
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const { user } = await requireAuth({ requireMfaIfEnabled: true });
 
-    if (!user) {
+    const rateLimit = await checkRateLimit(user.id, "api_pluggy_connect");
+    if (!rateLimit.allowed) {
       return NextResponse.json(
-        { error: "Usuário não autenticado." },
-        { status: 401 }
+        { error: "Muitas tentativas de conexão. Aguarde alguns minutos." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rateLimit.retryAfterSeconds) },
+        }
       );
     }
 
     const accessToken = await createPluggyConnectToken(user.id);
+
+    await recordSecurityEvent({
+      userId: user.id,
+      userEmail: user.email,
+      category: "pluggy",
+      eventType: "pluggy_connect_token_created",
+      severity: "info",
+      title: "Token de conexão Open Finance gerado",
+      summary:
+        "Um token temporário foi gerado para iniciar a conexão bancária via Pluggy.",
+      req,
+    });
+
     return NextResponse.json({ accessToken });
   } catch (err) {
-    console.error("Open Finance connect-token error:", err);
+    if (err instanceof AuthError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
+
+    console.error(
+      "Open Finance connect-token error:",
+      err instanceof Error ? err.message : "erro desconhecido"
+    );
     return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Erro ao gerar token de conexão.",
-      },
+      { error: "Erro ao gerar token de conexão." },
       { status: 500 }
     );
   }

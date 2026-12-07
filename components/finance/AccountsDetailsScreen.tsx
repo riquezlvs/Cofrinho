@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { ArrowLeft, Eye, EyeOff, Plus, X, Loader2 } from "lucide-react";
+import React, { useState } from "react";
+import { Plus, X, Loader2 } from "lucide-react";
 import { AccountSummary, Transaction } from "@/types/finance";
 import { AccountLogo, formatAccountCurrency } from "@/components/finance/AccountsOverviewCard";
 import { TransactionIcon } from "@/components/finance/TransactionIcon";
-import { Portal } from "@/components/ui/Portal";
+import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
+import { BottomSheetModal } from "@/components/ui/BottomSheetModal";
 import { addAccountAction, deleteAccountAction } from "@/app/actions/accounts";
 import { ConnectBankButton } from "@/components/finance/ConnectBankButton";
 
@@ -18,6 +19,7 @@ interface AccountsDetailsScreenProps {
   isPrivacyHidden: boolean;
   onTogglePrivacy: () => void;
   onViewAllTransactions: () => void;
+  onSelectTransaction?: (txId: string) => void;
   onAccountAdded?: (newAccount: AccountSummary) => void;
   onAccountDeleted?: (accountId: string) => void;
 }
@@ -42,6 +44,7 @@ export function AccountsDetailsScreen({
   isPrivacyHidden,
   onTogglePrivacy,
   onViewAllTransactions,
+  onSelectTransaction,
   onAccountAdded,
   onAccountDeleted,
 }: AccountsDetailsScreenProps) {
@@ -52,27 +55,6 @@ export function AccountsDetailsScreen({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deletingAccountId, setDeletingAccountId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (isAddModalOpen) {
-          setIsAddModalOpen(false);
-        } else {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, isAddModalOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -117,43 +99,18 @@ export function AccountsDetailsScreen({
   };
 
   return (
-    <Portal>
-      <div
-        className="fixed inset-0 z-[100] flex justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Detalhes de saldos em contas"
-      >
-        <div className="w-full max-w-full sm:max-w-[440px] md:max-w-[460px] h-full bg-[#09090b] text-white flex flex-col relative sm:my-6 sm:h-[calc(100vh-3rem)] sm:rounded-[44px] sm:border sm:border-zinc-800/80 overflow-hidden shadow-2xl">
-          {/* Topo: Botão Voltar + Botão Ocultar Saldo */}
-          <header className="px-5 pt-5 pb-3 flex items-center justify-between shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Voltar"
-              className="w-11 h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.08] flex items-center justify-center text-white transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onTogglePrivacy}
-              aria-label={isPrivacyHidden ? "Mostrar saldos" : "Ocultar saldos"}
-              className="w-11 h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.08] flex items-center justify-center text-white transition-colors cursor-pointer"
-            >
-              {isPrivacyHidden ? (
-                <EyeOff className="w-5 h-5" />
-              ) : (
-                <Eye className="w-5 h-5" />
-              )}
-            </button>
-          </header>
-
+    <OverlayScreenShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="Detalhes de saldos em contas"
+      isPrivacyHidden={isPrivacyHidden}
+      onTogglePrivacy={onTogglePrivacy}
+      ambientVariant="aurora"
+    >
           {/* Conteúdo rolável */}
-          <div className="flex-1 overflow-y-auto px-5 pb-10 flex flex-col gap-6">
+          <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-10 flex flex-col gap-5">
             {/* Cabeçalho de Saldo */}
-            <section className="pt-2 flex flex-col gap-3">
+            <section className="pt-1 flex flex-col gap-3">
               <div className="flex flex-col gap-1">
                 <span className="text-sm font-normal text-zinc-400">
                   {accounts.length === 0
@@ -196,12 +153,12 @@ export function AccountsDetailsScreen({
             </section>
 
             {/* Lista de Contas */}
-            <section className="flex flex-col gap-1">
+            <section className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-1">
               {accounts.length > 0 ? (
                 accounts.map((acc) => (
                   <div
                     key={acc.id}
-                    className="flex items-center justify-between py-3"
+                    className="flex items-center justify-between py-2.5 px-2 rounded-2xl hover:bg-white/[0.04] transition-colors"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <AccountLogo
@@ -267,7 +224,7 @@ export function AccountsDetailsScreen({
             <button
               type="button"
               onClick={() => setIsAddModalOpen(true)}
-              className="w-full py-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.13] active:scale-[0.99] border border-white/[0.06] text-sm font-semibold text-white transition-all cursor-pointer"
+              className="w-full py-3.5 rounded-full liquid-glass-btn text-sm font-semibold text-white cursor-pointer"
             >
               Adicionar conta
             </button>
@@ -276,7 +233,7 @@ export function AccountsDetailsScreen({
             <ConnectBankButton />
 
             {/* Seção Últimos lançamentos */}
-            <section className="flex flex-col gap-3 pt-2">
+            <section className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-3">
               <h2 className="text-sm font-medium text-zinc-400">
                 Últimos lançamentos
               </h2>
@@ -295,7 +252,20 @@ export function AccountsDetailsScreen({
                     return (
                       <div
                         key={tx.id}
-                        className="flex items-center justify-between py-2.5 gap-3"
+                        onClick={() => onSelectTransaction?.(tx.id)}
+                        role={onSelectTransaction ? "button" : undefined}
+                        tabIndex={onSelectTransaction ? 0 : undefined}
+                        onKeyDown={(e) => {
+                          if (onSelectTransaction && (e.key === "Enter" || e.key === " ")) {
+                            e.preventDefault();
+                            onSelectTransaction(tx.id);
+                          }
+                        }}
+                        className={`flex items-center justify-between py-2.5 px-2 -mx-2 rounded-2xl gap-3 transition-colors ${
+                          onSelectTransaction
+                            ? "hover:bg-white/[0.05] cursor-pointer active:scale-[0.99]"
+                            : ""
+                        }`}
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
                           <TransactionIcon
@@ -341,7 +311,7 @@ export function AccountsDetailsScreen({
                   onClose();
                   onViewAllTransactions();
                 }}
-                className="w-full mt-2 py-3.5 rounded-full bg-white/[0.08] hover:bg-white/[0.13] active:scale-[0.99] border border-white/[0.06] text-sm font-semibold text-white transition-all cursor-pointer"
+                className="w-full mt-1 py-3.5 rounded-full liquid-glass-btn text-sm font-semibold text-white cursor-pointer"
               >
                 Ver lançamentos
               </button>
@@ -349,95 +319,88 @@ export function AccountsDetailsScreen({
           </div>
 
           {/* Modal para Adicionar Conta */}
-          {isAddModalOpen && (
-            <div className="absolute inset-0 z-20 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-4 animate-in fade-in duration-150">
-              <div className="w-full rounded-[28px] bg-[#141418] border border-white/10 p-5 flex flex-col gap-4 shadow-2xl">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <Plus className="w-4 h-4 text-[#ccff00]" />
-                    Adicionar conta
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => setIsAddModalOpen(false)}
-                    className="w-8 h-8 rounded-full bg-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <form onSubmit={handleCreateAccount} className="flex flex-col gap-3.5">
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-medium text-zinc-400">
-                      Nome da conta ou banco
-                    </label>
-                    <input
-                      type="text"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder="Ex: Nubank, Santander, Carteira"
-                      className="w-full rounded-2xl bg-white/[0.06] border border-white/10 px-4 py-3 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/30"
-                      autoFocus
-                    />
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-medium text-zinc-400">
-                      Tipo de conta
-                    </label>
-                    <select
-                      value={accountType}
-                      onChange={(e) =>
-                        setAccountType(e.target.value as AccountSummary["type"])
-                      }
-                      className="w-full rounded-2xl bg-[#1c1c21] border border-white/10 px-4 py-3 text-sm text-white focus:outline-none focus:border-white/30"
-                    >
-                      {ACCOUNT_TYPES.map((t) => (
-                        <option key={t.value} value={t.value}>
-                          {t.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-medium text-zinc-400">
-                      Saldo atual (R$)
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={balanceInput}
-                      onChange={(e) => setBalanceInput(e.target.value)}
-                      placeholder="0,00"
-                      className="w-full rounded-2xl bg-white/[0.06] border border-white/10 px-4 py-3 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/30"
-                    />
-                  </div>
-
-                  {errorMsg && (
-                    <p className="text-xs text-rose-400 font-medium">{errorMsg}</p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="w-full mt-1 py-3.5 rounded-full bg-[#ccff00] hover:bg-[#d9ff33] text-black text-sm font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
-                  >
-                    {isSubmitting ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        Salvando...
-                      </>
-                    ) : (
-                      "Salvar conta"
-                    )}
-                  </button>
-                </form>
+          <BottomSheetModal
+            isOpen={isAddModalOpen}
+            onClose={() => setIsAddModalOpen(false)}
+            ariaLabel="Adicionar conta"
+            headerLeft={
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Plus className="w-4 h-4 text-[#ccff00]" />
+                Adicionar conta
+              </h3>
+            }
+          >
+            <form onSubmit={handleCreateAccount} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-medium text-zinc-400">
+                  Nome da conta ou banco
+                </label>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Ex: Nubank, Santander, Carteira"
+                  className="w-full rounded-2xl liquid-glass-input px-4 py-3 text-sm text-white placeholder:text-zinc-500"
+                  autoFocus
+                />
               </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </Portal>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-medium text-zinc-400">
+                  Tipo de conta
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {ACCOUNT_TYPES.map((t) => (
+                    <button
+                      key={t.value}
+                      type="button"
+                      onClick={() => setAccountType(t.value)}
+                      className={`px-3.5 py-2 rounded-full text-xs font-medium transition-all cursor-pointer ${
+                        accountType === t.value
+                          ? "liquid-glass-pill active"
+                          : "liquid-glass-pill text-zinc-300 hover:text-white"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-medium text-zinc-400">
+                  Saldo atual (R$)
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={balanceInput}
+                  onChange={(e) => setBalanceInput(e.target.value)}
+                  placeholder="0,00"
+                  className="w-full rounded-2xl liquid-glass-input px-4 py-3 text-sm text-white placeholder:text-zinc-500"
+                />
+              </div>
+
+              {errorMsg && (
+                <p className="text-xs text-rose-400 font-medium">{errorMsg}</p>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full mt-1 py-3.5 rounded-full liquid-glass-btn-accent text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Salvando...
+                  </>
+                ) : (
+                  "Salvar conta"
+                )}
+              </button>
+            </form>
+          </BottomSheetModal>
+    </OverlayScreenShell>
   );
 }
