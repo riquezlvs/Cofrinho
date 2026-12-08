@@ -79,9 +79,14 @@ export function FluxoDeCaixaClient({
   const chartScrollRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
 
-  // Dados reais de transações vindos do Supabase ou fallback
+  // Dados reais de transações vindos do Supabase ou fallback (somente dinheiro que entrou/saiu da conta)
   const transactions = useMemo(() => {
-    return initialExtratoData.transactions || [];
+    return (initialExtratoData.transactions || []).filter((t) => {
+      if (t.isHidden) return false;
+      if (t.status === "pending") return false;
+      if (t.paymentMethod === "credit" || t.accountType === "credit") return false;
+      return true;
+    });
   }, [initialExtratoData.transactions]);
 
   // Formatação de Moeda
@@ -385,7 +390,11 @@ export function FluxoDeCaixaClient({
   const maxTimelineVal = useMemo(() => {
     return Math.max(
       ...timelineData.map((p) =>
-        Math.abs(activeTab === "entradas" ? p.income : activeTab === "saidas" ? p.expense : p.net)
+        activeTab === "entradas"
+          ? Math.abs(p.income)
+          : activeTab === "saidas"
+          ? Math.abs(p.expense)
+          : Math.max(Math.abs(p.income), Math.abs(p.expense))
       ),
       1
     );
@@ -393,8 +402,8 @@ export function FluxoDeCaixaClient({
 
   return (
     <div className="w-full flex-1 flex flex-col relative min-h-screen text-white select-none">
-      {/* 1. Header Fixo & Dinâmico (Transforma-se ao rolar como na Imagem 3) */}
-      <header className="sticky top-0 z-40 w-full backdrop-blur-xl bg-black/70 border-b border-white/[0.08] px-4 py-3 transition-all duration-300">
+      {/* 1. Header Fixo & Dinâmico */}
+      <header className="sticky top-0 z-40 w-full backdrop-blur-xl bg-black/75 px-4 py-3 transition-all duration-300">
         <div className="max-w-md mx-auto flex items-center justify-between gap-2">
           {/* Botão Voltar */}
           <button
@@ -406,9 +415,9 @@ export function FluxoDeCaixaClient({
             <ArrowLeft className="w-5 h-5 stroke-[2.2]" />
           </button>
 
-          {/* Centro: Alterna entre Abas Segmentadas (Topo) ou Saldo Condensado (Scrolled) */}
+          {/* Centro: Saldo Condensado ao rolar */}
           <div className="flex-1 flex justify-center items-center overflow-hidden">
-            {isHeaderScrolled ? (
+            {isHeaderScrolled && (
               <span
                 className={`text-lg font-bold text-white tracking-tight transition-all duration-200 animate-fadeIn ${
                   isPrivacyHidden ? "balance-blur" : ""
@@ -416,42 +425,6 @@ export function FluxoDeCaixaClient({
               >
                 {displayValues.amountText}
               </span>
-            ) : (
-              <div className="flex items-center gap-1 p-1 bg-zinc-900/90 rounded-full border border-white/10 shadow-inner">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("geral")}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all duration-200 cursor-pointer ${
-                    activeTab === "geral"
-                      ? "bg-white text-black shadow-md"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  Geral
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("entradas")}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all duration-200 cursor-pointer ${
-                    activeTab === "entradas"
-                      ? "bg-white text-black shadow-md"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  Entradas
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("saidas")}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all duration-200 cursor-pointer ${
-                    activeTab === "saidas"
-                      ? "bg-white text-black shadow-md"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  Saídas
-                </button>
-              </div>
             )}
           </div>
 
@@ -474,8 +447,44 @@ export function FluxoDeCaixaClient({
       {/* 2. Área de Conteúdo Principal */}
       <div
         ref={scrollContainerRef}
-        className="w-full flex-1 px-4 sm:px-5 pt-4 pb-44 flex flex-col gap-6"
+        className="w-full flex-1 px-4 sm:px-5 pt-2 pb-44 flex flex-col gap-5"
       >
+        {/* Abas Segmentadas (Geral, Entradas, Saídas) alinhadas à esquerda acima do título */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab("geral")}
+            className={`px-4 py-2 rounded-full text-sm font-semibold transition-all duration-200 cursor-pointer ${
+              activeTab === "geral"
+                ? "bg-white text-black shadow-md"
+                : "border border-white/15 bg-transparent text-zinc-300 hover:text-white hover:border-white/30"
+            }`}
+          >
+            Geral
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("entradas")}
+            className={`px-4 py-2 rounded-full text-sm font-semibold transition-all duration-200 cursor-pointer ${
+              activeTab === "entradas"
+                ? "bg-white text-black shadow-md"
+                : "border border-white/15 bg-transparent text-zinc-300 hover:text-white hover:border-white/30"
+            }`}
+          >
+            Entradas
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("saidas")}
+            className={`px-4 py-2 rounded-full text-sm font-semibold transition-all duration-200 cursor-pointer ${
+              activeTab === "saidas"
+                ? "bg-white text-black shadow-md"
+                : "border border-white/15 bg-transparent text-zinc-300 hover:text-white hover:border-white/30"
+            }`}
+          >
+            Saídas
+          </button>
+        </div>
         {/* Hero Section: Saldo em Destaque e Legendas como na Foto 2 */}
         <div className="flex flex-col gap-1.5 pt-1">
           <div className="flex items-center justify-between">
@@ -521,19 +530,15 @@ export function FluxoDeCaixaClient({
           </p>
         </div>
 
-        {/* 3. Gráfico Interativo com Arraste do Dedo (Timeline Touch Scrubbing) */}
-        <div className="w-full flex flex-col gap-3 pt-2">
-          {/* Instrução visual e feedback de dia ativo */}
-          <div className="flex items-center justify-between text-[11px] text-zinc-400 px-1">
-            <span className="text-zinc-400">
-              {isDragging ? "Arraste para navegar pelos dias" : "Toque ou deslize o dedo sobre as datas"}
-            </span>
-            {currentPoint && (
-              <span className="text-white font-semibold bg-white/10 px-2 py-0.5 rounded-full">
+        {/* 3. Gráfico Interativo com Área Ampliada e Arraste do Dedo */}
+        <div className="w-full flex flex-col gap-4 pt-1">
+          {currentPoint && (
+            <div className="flex items-center justify-end text-[11px] px-1">
+              <span className="text-white font-semibold bg-white/10 px-2.5 py-0.5 rounded-full">
                 {currentPoint.fullLabel}
               </span>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* Carrossel de Barras com Suporte a Toque (Dias no Mês ou Meses nos períodos 3m, 6m, 1a) */}
           <div
@@ -544,45 +549,39 @@ export function FluxoDeCaixaClient({
             onPointerDown={onPointerDownChart}
             onPointerMove={onPointerMoveChart}
             onPointerUp={onPointerUpChart}
-            className={`w-full overflow-x-auto pb-3 pt-4 px-2 flex items-end ${
+            className={`w-full overflow-x-auto pb-2 pt-8 px-1 flex items-end ${
               activePeriod === "3m"
                 ? "justify-around gap-6"
                 : activePeriod === "6m"
                 ? "justify-around gap-3"
-                : "gap-3"
-            } scrollbar-none touch-pan-x cursor-grab active:cursor-grabbing border-y border-white/[0.06] bg-zinc-950/40 rounded-2xl`}
+                : "gap-4"
+            } scrollbar-none touch-pan-x cursor-grab active:cursor-grabbing`}
           >
             {timelineData.map((point, index) => {
               const isSelected = selectedDayIndex === index;
-              const hasActivity = point.hasActivity;
-
-              const isPositive = point.net >= 0;
-              const isExpenseOnly = point.expense > 0 && point.income === 0;
 
               // Largura da barra conforme o período selecionado
               const barWidthClass =
                 activePeriod === "3m"
-                  ? "w-8 sm:w-10"
-                  : activePeriod === "6m"
-                  ? "w-6 sm:w-7"
-                  : activePeriod === "1a"
                   ? "w-4 sm:w-5"
-                  : "w-3.5";
+                  : activePeriod === "6m"
+                  ? "w-3.5 sm:w-4"
+                  : activePeriod === "1a"
+                  ? "w-3 sm:w-3.5"
+                  : "w-2.5";
 
-              // Altura proporcional para períodos de 3m, 6m, 1a ou altura padrão no mês
-              const val = Math.abs(
-                activeTab === "entradas"
-                  ? point.income
-                  : activeTab === "saidas"
-                  ? point.expense
-                  : point.net
-              );
-              const customHeightPx =
-                activePeriod === "mes"
-                  ? isExpenseOnly || (!isPositive && activeTab !== "entradas")
-                    ? 28
-                    : 32
-                  : Math.max(22, Math.min(52, Math.round((val / maxTimelineVal) * 52)));
+              const maxBarHeightPx = 168;
+              const minBarHeightPx = 18;
+              const computeBarHeight = (amount: number) => {
+                if (amount <= 0) return 0;
+                return Math.max(
+                  minBarHeightPx,
+                  Math.min(maxBarHeightPx, Math.round((amount / maxTimelineVal) * maxBarHeightPx))
+                );
+              };
+
+              const incomeHeight = computeBarHeight(point.income);
+              const expenseHeight = computeBarHeight(point.expense);
 
               return (
                 <div
@@ -591,15 +590,15 @@ export function FluxoDeCaixaClient({
                     itemRefs.current[index] = el;
                   }}
                   onClick={() => setSelectedDayIndex(index)}
-                  className={`flex flex-col items-center gap-2 transition-transform duration-150 cursor-pointer ${
-                    isSelected ? "scale-110" : "opacity-80 hover:opacity-100"
+                  className={`flex flex-col items-center gap-2.5 transition-transform duration-150 cursor-pointer shrink-0 ${
+                    isSelected ? "scale-105" : "opacity-90 hover:opacity-100"
                   }`}
                 >
-                  {/* Cápsula de Indicador / Barra */}
-                  <div className="h-14 flex items-end justify-center relative">
+                  {/* Área Ampliada das Barras */}
+                  <div className="h-44 flex items-end justify-center gap-1 relative">
                     {/* Tooltip Dinâmico acima da barra ativa */}
                     {isSelected && (
-                      <div className="absolute -top-7 px-2 py-0.5 bg-white text-black font-bold text-[9px] rounded-full whitespace-nowrap shadow-lg pointer-events-none animate-fadeIn">
+                      <div className="absolute -top-7 px-2 py-0.5 bg-white text-black font-bold text-[9px] rounded-full whitespace-nowrap shadow-lg pointer-events-none animate-fadeIn z-10">
                         {activeTab === "entradas"
                           ? `+R$ ${formatCurrency(point.income)}`
                           : activeTab === "saidas"
@@ -610,44 +609,53 @@ export function FluxoDeCaixaClient({
                       </div>
                     )}
 
-                    {!hasActivity ? (
-                      /* Período/Dia Vazio: Cápsula Tracejada Cinza como na Foto 2 */
-                      <div
-                        className={`${barWidthClass} h-5 rounded-full border border-dashed flex items-center justify-center transition-colors ${
-                          isSelected
-                            ? "border-white bg-white/10"
-                            : "border-zinc-700/60 bg-transparent text-zinc-600"
-                        }`}
-                      >
-                        <span className="text-[7px] leading-none text-zinc-600 font-mono">00</span>
-                      </div>
-                    ) : isExpenseOnly || (!isPositive && activeTab !== "entradas") ? (
-                      /* Barra Vermelha Sólida (Saída / Déficit) */
-                      <div
-                        className={`${barWidthClass} bg-[#ff5252] rounded-full shadow-[0_0_8px_rgba(255,82,82,0.5)] transition-all ${
-                          isSelected ? "ring-2 ring-white ring-offset-1 ring-offset-black" : ""
-                        }`}
-                        style={{ height: `${customHeightPx}px` }}
-                        title={`Saída: R$ ${formatCurrency(point.expense)}`}
-                      />
-                    ) : (
-                      /* Barra Verde Neon Sólida (Entrada / Superávit) */
-                      <div
-                        className={`${barWidthClass} bg-[#ccff00] rounded-full shadow-[0_0_8px_rgba(204,255,0,0.5)] transition-all ${
-                          isSelected ? "ring-2 ring-white ring-offset-1 ring-offset-black" : ""
-                        }`}
-                        style={{ height: `${customHeightPx}px` }}
-                        title={`Entrada: R$ ${formatCurrency(point.income)}`}
-                      />
-                    )}
+                    {/* Slot de Entradas (exibido em Geral e Entradas) */}
+                    {activeTab !== "saidas" &&
+                      (incomeHeight > 0 ? (
+                        <div
+                          className={`${barWidthClass} bg-[#ccff00] rounded-full transition-all ${
+                            isSelected ? "ring-2 ring-white ring-offset-1 ring-offset-black" : ""
+                          }`}
+                          style={{ height: `${incomeHeight}px` }}
+                          title={`Entrada: R$ ${formatCurrency(point.income)}`}
+                        />
+                      ) : (
+                        <div
+                          className={`w-3 h-3 rounded-full border border-dashed transition-colors ${
+                            isSelected
+                              ? "border-white bg-white/10"
+                              : "border-zinc-600/80 bg-transparent"
+                          }`}
+                        />
+                      ))}
+
+                    {/* Slot de Saídas (exibido em Geral e Saídas) */}
+                    {activeTab !== "entradas" &&
+                      (expenseHeight > 0 ? (
+                        <div
+                          className={`${barWidthClass} bg-[#ff5252] rounded-full transition-all ${
+                            isSelected ? "ring-2 ring-white ring-offset-1 ring-offset-black" : ""
+                          }`}
+                          style={{ height: `${expenseHeight}px` }}
+                          title={`Saída: R$ ${formatCurrency(point.expense)}`}
+                        />
+                      ) : (
+                        <div
+                          className={`w-3 h-3 rounded-full border border-dashed transition-colors ${
+                            isSelected
+                              ? "border-white bg-white/10"
+                              : "border-zinc-600/80 bg-transparent"
+                          }`}
+                        />
+                      ))}
                   </div>
 
                   {/* Rótulo do Dia (01, 02...) ou do Mês (SET, OUT, NOV...) */}
                   <span
-                    className={`text-[10px] sm:text-[11px] font-semibold transition-colors ${
+                    className={`text-[11px] font-semibold transition-colors ${
                       isSelected
                         ? "text-white font-bold"
-                        : hasActivity
+                        : point.hasActivity
                         ? "text-zinc-300"
                         : "text-zinc-500"
                     }`}
@@ -659,16 +667,16 @@ export function FluxoDeCaixaClient({
             })}
           </div>
 
-          {/* Filtros de Período (Este mês, 3m, 6m, 1a) com recálculo em tempo real */}
-          <div className="w-full flex justify-center pt-2">
-            <div className="flex items-center gap-1.5 p-1 bg-zinc-900/90 rounded-full border border-white/10 shadow-inner">
+          {/* Filtros de Período (Este mês, 3m, 6m, 1a) em largura total */}
+          <div className="w-full pt-1">
+            <div className="w-full flex items-center gap-1 p-1 bg-zinc-900/90 rounded-full border border-white/[0.08]">
               <button
                 type="button"
                 onClick={() => handleSelectPeriod("mes")}
-                className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all duration-200 cursor-pointer ${
+                className={`flex-1 py-2.5 px-3 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer text-center ${
                   activePeriod === "mes"
                     ? "bg-white text-black shadow-md"
-                    : "text-zinc-400 hover:text-white"
+                    : "text-zinc-300 hover:text-white"
                 }`}
               >
                 Este mês
@@ -676,10 +684,10 @@ export function FluxoDeCaixaClient({
               <button
                 type="button"
                 onClick={() => handleSelectPeriod("3m")}
-                className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all duration-200 cursor-pointer ${
+                className={`flex-1 py-2.5 px-3 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer text-center ${
                   activePeriod === "3m"
                     ? "bg-white text-black shadow-md"
-                    : "text-zinc-400 hover:text-white"
+                    : "text-zinc-300 hover:text-white"
                 }`}
               >
                 3m
@@ -687,10 +695,10 @@ export function FluxoDeCaixaClient({
               <button
                 type="button"
                 onClick={() => handleSelectPeriod("6m")}
-                className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all duration-200 cursor-pointer ${
+                className={`flex-1 py-2.5 px-3 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer text-center ${
                   activePeriod === "6m"
                     ? "bg-white text-black shadow-md"
-                    : "text-zinc-400 hover:text-white"
+                    : "text-zinc-300 hover:text-white"
                 }`}
               >
                 6m
@@ -698,10 +706,10 @@ export function FluxoDeCaixaClient({
               <button
                 type="button"
                 onClick={() => handleSelectPeriod("1a")}
-                className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all duration-200 cursor-pointer ${
+                className={`flex-1 py-2.5 px-3 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer text-center ${
                   activePeriod === "1a"
                     ? "bg-white text-black shadow-md"
-                    : "text-zinc-400 hover:text-white"
+                    : "text-zinc-300 hover:text-white"
                 }`}
               >
                 1a
@@ -724,13 +732,13 @@ export function FluxoDeCaixaClient({
             </span>
           </div>
 
-          {/* Lista de Transações (Exibe apenas os 5 lançamentos mais recentes para manter a tela limpa) */}
+          {/* Lista de Transações (Exibe apenas os 5 lançamentos mais recentes, sem fundo de card) */}
           {filteredTransactions.length === 0 ? (
-            <div className="w-full rounded-2xl liquid-glass p-6 text-center text-zinc-400 text-xs border border-white/5">
+            <div className="w-full py-6 text-center text-zinc-400 text-xs">
               Nenhum lançamento encontrado para os filtros selecionados.
             </div>
           ) : (
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-1">
               {filteredTransactions.slice(0, 5).map((tx) => {
                 const isIncome = tx.type === "income";
 
@@ -746,7 +754,7 @@ export function FluxoDeCaixaClient({
                         onSelectTransaction(tx.id);
                       }
                     }}
-                    className={`flex items-center justify-between p-3.5 rounded-2xl liquid-glass border border-white/[0.08] hover:border-white/20 transition-all duration-200 group ${
+                    className={`flex items-center justify-between py-2.5 px-1 rounded-xl bg-transparent hover:bg-white/[0.03] transition-colors duration-150 group ${
                       onSelectTransaction ? "cursor-pointer active:scale-[0.99]" : ""
                     }`}
                   >
@@ -757,9 +765,9 @@ export function FluxoDeCaixaClient({
                           title={tx.title}
                           categoryIcon={tx.categoryIcon}
                           type={tx.type}
-                          size={40}
+                          size={42}
                         />
-                        {/* Selo do Banco (ex: Santander Vermelho na Foto 2) */}
+                        {/* Selo do Banco (ex: Santander Vermelho) */}
                         {tx.accountOrCard?.toLowerCase().includes("santander") && (
                           <div
                             className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#ec0000] border-2 border-black flex items-center justify-center shadow-sm"
@@ -777,6 +785,11 @@ export function FluxoDeCaixaClient({
                         <span className="text-[11px] text-zinc-400 truncate">
                           {tx.description || tx.formattedDate || tx.transactionDate}
                         </span>
+                        {tx.accountOrCard && (
+                          <span className="text-[11px] text-zinc-500 truncate">
+                            {tx.accountOrCard}
+                          </span>
+                        )}
                       </div>
                     </div>
 

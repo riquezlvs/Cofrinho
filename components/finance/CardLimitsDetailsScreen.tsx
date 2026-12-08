@@ -143,7 +143,19 @@ export function CardLimitsDetailsScreen({
       });
   }, [allTransactions, cards, selectedCardId, selectedInvoiceOffset]);
 
-  // Parcelamentos ativos agrupados
+  const matchesSelectedCard = React.useCallback(
+    (tx: ExtratoTransaction) => {
+      if (selectedCardId === "all") return true;
+      const txCardName = (tx.accountOrCard || tx.accountName || "").toLowerCase();
+      const card =
+        cards.find((c) => c.id && c.id === tx.creditCardId) ||
+        cards.find((c) => txCardName && txCardName.includes(c.cardName.toLowerCase()));
+      return Boolean(card && (card.id || card.cardName) === selectedCardId);
+    },
+    [cards, selectedCardId]
+  );
+
+  // Parcelamentos ativos agrupados (filtrados pelo cartão selecionado)
   const activeInstallmentGroups = useMemo(() => {
     const groups = new Map<
       string,
@@ -163,6 +175,7 @@ export function CardLimitsDetailsScreen({
     for (const tx of allTransactions) {
       if (tx.type !== "expense" || tx.isHidden) continue;
       if (!tx.installmentTotal || tx.installmentTotal <= 1) continue;
+      if (!matchesSelectedCard(tx)) continue;
 
       const key = tx.installmentGroupId || tx.title.toLowerCase();
       const existing = groups.get(key);
@@ -203,9 +216,9 @@ export function CardLimitsDetailsScreen({
     return Array.from(groups.values()).sort(
       (a, b) => b.remainingAmount - a.remainingAmount
     );
-  }, [allTransactions]);
+  }, [allTransactions, matchesSelectedCard]);
 
-  // Previsão de parcelas dos próximos 6 meses
+  // Previsão de parcelas dos próximos 6 meses (filtrada pelo cartão selecionado)
   const { currentMonthName, committedThisMonth, totalRemainingInstallments, sixMonthForecast } =
     useMemo(() => {
       const monthNames = [
@@ -258,6 +271,7 @@ export function CardLimitsDetailsScreen({
               !tx.isHidden &&
               tx.installmentTotal &&
               tx.installmentTotal > 1 &&
+              matchesSelectedCard(tx) &&
               (tx.dateGroup || tx.transactionDate || "").startsWith(prefix)
           )
           .reduce((sum, tx) => sum + Number(tx.amount || 0), 0);
@@ -276,7 +290,9 @@ export function CardLimitsDetailsScreen({
       const effectiveRemaining =
         txRemaining > 0
           ? txRemaining
-          : installments?.totalRemaining || 0;
+          : selectedCardId === "all"
+          ? installments?.totalRemaining || 0
+          : 0;
 
       return {
         currentMonthName: monthNames[baseMonth],
@@ -284,7 +300,7 @@ export function CardLimitsDetailsScreen({
         totalRemainingInstallments: effectiveRemaining,
         sixMonthForecast: forecast,
       };
-    }, [allTransactions, activeInstallmentGroups, installments]);
+    }, [allTransactions, activeInstallmentGroups, installments, matchesSelectedCard, selectedCardId]);
 
   // Gráfico de Faturas (7 meses anteriores + mês atual = 8 meses)
   const invoiceHistory = useMemo(() => {
@@ -373,9 +389,9 @@ export function CardLimitsDetailsScreen({
       ariaLabel="Faturas, parcelas e limites"
       isPrivacyHidden={isPrivacyHidden}
       onTogglePrivacy={onTogglePrivacy}
-      ambientVariant="aurora"
+      ambientVariant="none"
       rightSlot={
-        <div className="flex items-center p-1 rounded-full liquid-glass">
+        <div className="flex items-center p-1 rounded-full bg-zinc-900/90 border border-white/[0.08]">
           <button
             type="button"
             onClick={() => setViewMode("list")}
@@ -456,6 +472,7 @@ export function CardLimitsDetailsScreen({
                       ]}
                       value={calendarMode}
                       onChange={(mode) => setCalendarMode(mode)}
+                      variant="solid"
                     />
 
                     {/* Cabeçalho dos dias da semana */}
@@ -478,7 +495,7 @@ export function CardLimitsDetailsScreen({
                         return (
                           <div
                             key={day}
-                            className="min-h-[68px] rounded-xl liquid-glass-surface-subtle p-1.5 flex flex-col justify-between"
+                            className="min-h-[68px] rounded-xl bg-white/[0.04] border border-white/[0.06] p-1.5 flex flex-col justify-between"
                           >
                             <span className="text-xs font-medium text-zinc-300">
                               {day}
@@ -513,31 +530,30 @@ export function CardLimitsDetailsScreen({
               ]}
               value={activeTab}
               onChange={(tab) => setActiveTab(tab)}
+              variant="solid"
             />
           </div>
 
           {/* Scrollable Content */}
           <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-10 flex flex-col gap-4">
             {activeTab === "limites" && (
-              <>
+              <div className="flex flex-col gap-6 pt-1">
                 {cardsWithLimits.length === 0 ? (
-                  <div className="flex justify-center pt-2">
-                    <div className="inline-flex items-center gap-2.5 px-5 py-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] text-sm text-zinc-400">
-                      <CreditCard className="w-4 h-4 text-zinc-400 shrink-0" />
-                      <span>Nenhum limite de cartão encontrado</span>
-                    </div>
+                  <div className="flex items-center gap-2.5 py-4 text-sm text-zinc-400">
+                    <CreditCard className="w-4 h-4 text-zinc-400 shrink-0" />
+                    <span>Nenhum limite de cartão encontrado</span>
                   </div>
                 ) : (
                   <>
-                    {/* Resumo Geral de Limite */}
-                    <div className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-3">
-                      <div className="flex items-center justify-between">
+                    {/* Resumo Geral de Limite sem card */}
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-end justify-between">
                         <div>
-                          <span className="text-xs font-medium text-zinc-400">
+                          <span className="text-sm font-medium text-zinc-400">
                             Limite total utilizado
                           </span>
                           <p
-                            className={`text-2xl font-extrabold text-white mt-0.5 ${
+                            className={`text-3xl font-extrabold tracking-tight text-white mt-0.5 ${
                               isPrivacyHidden ? "balance-blur" : ""
                             }`}
                           >
@@ -566,8 +582,11 @@ export function CardLimitsDetailsScreen({
                       </div>
                     </div>
 
-                    {/* Limite por Cartão */}
-                    <div className="flex flex-col gap-3">
+                    {/* Limite por Cartão sem fundo de card */}
+                    <div className="flex flex-col gap-4 pt-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                        Limites por cartão
+                      </h3>
                       {cardsWithLimits.map((card, idx) => {
                         const available = Math.max(0, card.limit - card.spent);
                         const pct =
@@ -577,7 +596,7 @@ export function CardLimitsDetailsScreen({
                         return (
                           <div
                             key={card.id || `${card.cardName}-${idx}`}
-                            className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-3"
+                            className="py-2 flex flex-col gap-2.5"
                           >
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-3 min-w-0">
@@ -628,35 +647,11 @@ export function CardLimitsDetailsScreen({
                     </div>
                   </>
                 )}
-              </>
+              </div>
             )}
 
             {activeTab === "faturas" && (() => {
               const selectedMonthItem = invoiceHistory[selectedInvoiceMonthIdx];
-              const filteredCards =
-                selectedCardId === "all"
-                  ? cards
-                  : cards.filter((c) => (c.id || c.cardName) === selectedCardId);
-              const selectedCardObj = cards.find(
-                (c) => (c.id || c.cardName) === selectedCardId
-              );
-              const handleCycleCardFilter = () => {
-                if (cards.length === 0) return;
-                if (selectedCardId === "all") {
-                  setSelectedCardId(cards[0].id || cards[0].cardName);
-                } else {
-                  const currentIdx = cards.findIndex(
-                    (c) => (c.id || c.cardName) === selectedCardId
-                  );
-                  if (currentIdx === -1 || currentIdx === cards.length - 1) {
-                    setSelectedCardId("all");
-                  } else {
-                    setSelectedCardId(
-                      cards[currentIdx + 1].id || cards[currentIdx + 1].cardName
-                    );
-                  }
-                }
-              };
 
               return (
                 <div className="flex flex-col gap-6 pt-1">
@@ -677,14 +672,14 @@ export function CardLimitsDetailsScreen({
                     </p>
                   </div>
 
-                  {/* Linha do tempo de 8 meses: círculos tracejados que crescem para cima como gráfico */}
-                  <div className="grid grid-cols-8 gap-1.5 py-4 items-end h-36">
+                  {/* Linha do tempo de 8 meses com área ampliada */}
+                  <div className="grid grid-cols-8 gap-1.5 py-2 items-end h-52">
                     {invoiceHistory.map((item, idx) => {
                       const isSelected = selectedInvoiceMonthIdx === idx;
                       const hasAmount = item.amount > 0;
                       const barHeight = hasAmount
-                        ? Math.max(32, Math.round((item.heightPct / 100) * 96))
-                        : 32;
+                        ? Math.max(28, Math.round((item.heightPct / 100) * 168))
+                        : 28;
                       return (
                         <button
                           key={item.prefix}
@@ -764,13 +759,13 @@ export function CardLimitsDetailsScreen({
                   </div>
 
                   {creditTransactions.length === 0 ? (
-                    <div className="w-full rounded-2xl bg-white/[0.06] border border-white/[0.08] px-4 py-3.5 flex items-center gap-3 text-sm text-zinc-400">
+                    <div className="w-full py-3 flex items-center gap-3 text-sm text-zinc-400">
                       <Clock className="w-4 h-4 text-zinc-400 shrink-0" />
                       <span>Nenhuma fatura encontrada</span>
                     </div>
                   ) : (
-                    <div className="flex flex-col gap-2.5">
-                      <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400 px-1">
+                    <div className="flex flex-col gap-1">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400 pb-1">
                         {selectedInvoiceOffset === 0
                           ? "Lançamentos na fatura atual"
                           : `Lançamentos na fatura de ${selectedMonthItem?.label || ""}`}
@@ -787,7 +782,7 @@ export function CardLimitsDetailsScreen({
                               onSelectTransaction(tx.id);
                             }
                           }}
-                          className={`flex items-center justify-between px-3 py-2.5 rounded-2xl liquid-glass-surface-subtle hover:bg-white/[0.08] transition-colors ${
+                          className={`flex items-center justify-between px-1 py-2.5 rounded-xl bg-transparent hover:bg-white/[0.03] transition-colors ${
                             onSelectTransaction ? "cursor-pointer active:scale-[0.99]" : ""
                           }`}
                         >
@@ -849,8 +844,8 @@ export function CardLimitsDetailsScreen({
                     </p>
                   </div>
 
-                  {/* Linha de 6 meses: círculos tracejados que crescem para cima e permitem selecionar o mês */}
-                  <div className="grid grid-cols-6 gap-2 py-4 items-end h-36">
+                  {/* Linha de 6 meses com área ampliada */}
+                  <div className="grid grid-cols-6 gap-2 py-2 items-end h-52">
                     {sixMonthForecast.map((m, idx) => {
                       const isSelected = selectedParcelMonthIdx === idx;
                       const hasAmount = m.amount > 0;
@@ -858,8 +853,8 @@ export function CardLimitsDetailsScreen({
                         ? Math.max(12, Math.round((m.amount / maxForecast) * 100))
                         : 0;
                       const barHeight = hasAmount
-                        ? Math.max(32, Math.round((heightPct / 100) * 96))
-                        : 32;
+                        ? Math.max(28, Math.round((heightPct / 100) * 168))
+                        : 28;
                       return (
                         <button
                           key={m.prefix}
@@ -938,7 +933,7 @@ export function CardLimitsDetailsScreen({
                     })}
                   </div>
 
-                  {/* Lista de Parcelas do mês selecionado ou Estado Vazio */}
+                  {/* Lista de Parcelas do mês selecionado (sem fundo de card) */}
                   {(() => {
                     const selectedPrefix = selectedParcelMonth?.prefix || "";
                     const monthTransactions = allTransactions
@@ -948,21 +943,22 @@ export function CardLimitsDetailsScreen({
                           !tx.isHidden &&
                           tx.installmentTotal &&
                           tx.installmentTotal > 1 &&
+                          matchesSelectedCard(tx) &&
                           (tx.dateGroup || tx.transactionDate || "").startsWith(selectedPrefix)
                       )
                       .sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0));
 
                     if (monthTransactions.length === 0) {
                       return (
-                        <div className="w-full rounded-2xl bg-white/[0.06] border border-white/[0.08] px-4 py-3.5 flex items-center gap-3 text-sm text-zinc-400">
+                        <div className="w-full py-3 flex items-center gap-3 text-sm text-zinc-400">
                           <Clock className="w-4 h-4 text-zinc-400 shrink-0" />
                           <span>Nenhuma parcela em andamento</span>
                         </div>
                       );
                     }
                     return (
-                      <div className="flex flex-col gap-2.5">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400 px-1">
+                      <div className="flex flex-col gap-1">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400 pb-1">
                           Parcelas de {selectedParcelMonth?.label || currentMonthName}
                         </h3>
                         {monthTransactions.map((tx) => {
@@ -981,7 +977,7 @@ export function CardLimitsDetailsScreen({
                                   onSelectTransaction(tx.id);
                                 }
                               }}
-                              className={`flex items-center justify-between px-3 py-2.5 rounded-2xl liquid-glass-surface-subtle hover:bg-white/[0.08] transition-colors ${
+                              className={`flex items-center justify-between px-1 py-2.5 rounded-xl bg-transparent hover:bg-white/[0.03] transition-colors ${
                                 onSelectTransaction ? "cursor-pointer active:scale-[0.99]" : ""
                               }`}
                             >

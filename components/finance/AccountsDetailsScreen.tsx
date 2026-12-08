@@ -235,7 +235,7 @@ export function AccountsDetailsScreen({
               </h2>
 
               {displayedTransactions.length > 0 ? (
-                <div className="rounded-[24px] bg-[#141416] border border-white/[0.06] p-3 flex flex-col gap-2">
+                <div className="flex flex-col gap-3">
                   <div className="flex flex-col gap-1">
                     {displayedTransactions.map((tx) => {
                       const isExpense = tx.type === "expense";
@@ -258,7 +258,7 @@ export function AccountsDetailsScreen({
                               onSelectTransaction(tx.id);
                             }
                           }}
-                          className={`flex items-center justify-between py-2.5 px-2 rounded-2xl gap-3 transition-colors ${
+                          className={`flex items-center justify-between py-2.5 px-1 rounded-2xl gap-3 transition-colors ${
                             onSelectTransaction
                               ? "hover:bg-white/[0.05] cursor-pointer active:scale-[0.99]"
                               : ""

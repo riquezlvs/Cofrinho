@@ -13,10 +13,11 @@ export interface SegmentedControlProps<T extends string> {
   onChange: (value: T) => void;
   className?: string;
   size?: "sm" | "md";
+  variant?: "glass" | "solid";
 }
 
 /**
- * Controle segmentado padrão em formato pill Liquid Glass.
+ * Controle segmentado padrão em formato pill.
  */
 export function SegmentedControl<T extends string>({
   options,
@@ -24,12 +25,17 @@ export function SegmentedControl<T extends string>({
   onChange,
   className = "",
   size = "md",
+  variant = "glass",
 }: SegmentedControlProps<T>) {
   const paddingClass = size === "sm" ? "py-1.5 text-xs" : "py-2 text-xs sm:text-sm";
+  const surfaceClass =
+    variant === "solid"
+      ? "bg-zinc-900/90 border border-white/[0.08]"
+      : "liquid-glass";
 
   return (
     <div
-      className={`w-full p-1 rounded-full liquid-glass grid gap-1 ${className}`}
+      className={`w-full p-1 rounded-full ${surfaceClass} grid gap-1 ${className}`}
       style={{
         gridTemplateColumns: `repeat(${Math.max(1, options.length)}, minmax(0, 1fr))`,
       }}

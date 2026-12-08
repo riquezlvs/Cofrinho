@@ -186,6 +186,13 @@ export interface PluggyTransaction {
   date: string;
   category?: string;
   type: "DEBIT" | "CREDIT";
+  status?: string;
+  creditCardMetadata?: {
+    billForecastDate?: string;
+    billPostDate?: string;
+    totalInstallments?: number;
+    installmentNumber?: number;
+  };
 }
 
 export interface PluggyInvestment {

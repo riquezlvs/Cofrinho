@@ -7,12 +7,11 @@ import {
   Bus,
   Car,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
   Coffee,
   CreditCard,
   Dumbbell,
+  Eye,
+  EyeOff,
   Fuel,
   Gamepad2,
   Gift,
@@ -30,6 +29,7 @@ import {
   Utensils,
   Wifi,
   Wrench,
+  X,
   Zap,
 } from "lucide-react";
 import {
@@ -38,6 +38,7 @@ import {
   ExtratoTransaction,
 } from "@/types/finance";
 import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
+import { Portal } from "@/components/ui/Portal";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 interface SpendingDetailsScreenProps {
@@ -65,6 +66,21 @@ const MONTH_NAMES = [
   "Outubro",
   "Novembro",
   "Dezembro",
+];
+
+const MONTH_SHORTS = [
+  "JAN",
+  "FEV",
+  "MAR",
+  "ABR",
+  "MAI",
+  "JUN",
+  "JUL",
+  "AGO",
+  "SET",
+  "OUT",
+  "NOV",
+  "DEZ",
 ];
 
 const FALLBACK_COLORS = [
@@ -212,14 +228,16 @@ function computeBubblePlacements(items: CategoryItemData[]): BubblePlacement[] {
   const topItems = items.slice(0, 6);
 
   if (topItems.length === 1) {
-    return [{ item: topItems[0], diameter: 136, left: 0, top: 0 }];
+    return [{ item: topItems[0], diameter: 156, left: 0, top: 0 }];
   }
 
-  // Escala diâmetros iniciais entre 58px e 116px
+  // Escala diâmetros iniciais proporcionais (maiores para 2-3 categorias, como no anexo)
+  const maxD = topItems.length <= 3 ? 164 : 132;
+  const minD = topItems.length <= 3 ? 104 : 74;
   const maxPct = Math.max(...topItems.map((i) => i.percentage), 1);
   const radii = topItems.map((item) => {
     const ratio = item.percentage / maxPct;
-    return (58 + ratio * 58) / 2;
+    return (minD + ratio * (maxD - minD)) / 2;
   });
 
   const gap = 8;
@@ -310,8 +328,29 @@ export function SpendingDetailsScreen({
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
   const [selectedMonthIdx, setSelectedMonthIdx] = useState(now.getMonth());
   const [activeTab, setActiveTab] = useState<"categorias" | "grupos">("categorias");
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [expandedGroupId, setExpandedGroupId] = useState<string | null | undefined>(undefined);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [detailTarget, setDetailTarget] = useState<
+    | { kind: "category"; category: CategoryItemData }
+    | { kind: "group"; group: GroupItemData }
+    | null
+  >(null);
+  const [detailMonthIdx, setDetailMonthIdx] = useState<number>(6);
+  const [groupDetailTab, setGroupDetailTab] = useState<"lancamentos" | "subcategorias">("lancamentos");
+  const [expandedDetailSubId, setExpandedDetailSubId] = useState<string | null | undefined>(undefined);
+
+  const openCategoryDetail = (cat: CategoryItemData) => {
+    setSelectedCategoryId(cat.id);
+    setDetailTarget({ kind: "category", category: cat });
+    setDetailMonthIdx(6);
+  };
+
+  const openGroupDetail = (grp: GroupItemData) => {
+    setDetailTarget({ kind: "group", group: grp });
+    setDetailMonthIdx(6);
+    setGroupDetailTab("lancamentos");
+    setExpandedDetailSubId(undefined);
+  };
 
   const handlePrevMonth = () => {
     setSelectedCategoryId(null);
@@ -320,16 +359,6 @@ export function SpendingDetailsScreen({
       setSelectedYear((y) => y - 1);
     } else {
       setSelectedMonthIdx((m) => m - 1);
-    }
-  };
-
-  const handleNextMonth = () => {
-    setSelectedCategoryId(null);
-    if (selectedMonthIdx === 11) {
-      setSelectedMonthIdx(0);
-      setSelectedYear((y) => y + 1);
-    } else {
-      setSelectedMonthIdx((m) => m + 1);
     }
   };
 
@@ -536,6 +565,152 @@ export function SpendingDetailsScreen({
 
   const monthLabel = `${MONTH_NAMES[selectedMonthIdx]} ${selectedYear}`;
 
+  const detailData = useMemo(() => {
+    if (!detailTarget) return null;
+
+    const categoryById = new Map<string, ExtratoCategory>();
+    const categoryByName = new Map<string, ExtratoCategory>();
+    for (const c of allCategories) {
+      categoryById.set(c.id, c);
+      categoryByName.set(c.name.trim().toLowerCase(), c);
+    }
+
+    const isCategory = detailTarget.kind === "category";
+    const targetItem = isCategory ? detailTarget.category : detailTarget.group;
+
+    const parentCat =
+      isCategory && detailTarget.category.parentId
+        ? categoryById.get(detailTarget.category.parentId)
+        : undefined;
+
+    const groupSubIds = !isCategory
+      ? new Set(detailTarget.group.subcategories.map((s) => s.id))
+      : null;
+    const groupSubNames = !isCategory
+      ? new Set(detailTarget.group.subcategories.map((s) => s.name.trim().toLowerCase()))
+      : null;
+
+    const matchesTx = (tx: ExtratoTransaction) => {
+      if (isCategory) {
+        const matchesId = tx.categoryId && tx.categoryId === detailTarget.category.id;
+        const matchesName =
+          (tx.categoryName || "").trim().toLowerCase() ===
+          detailTarget.category.name.trim().toLowerCase();
+        return Boolean(matchesId || matchesName);
+      }
+
+      if (tx.categoryId && groupSubIds?.has(tx.categoryId)) return true;
+      const txCatName = (tx.categoryName || "").trim().toLowerCase();
+      if (txCatName && groupSubNames?.has(txCatName)) return true;
+      const matchedCat =
+        (tx.categoryId && categoryById.get(tx.categoryId)) ||
+        (txCatName ? categoryByName.get(txCatName) : undefined);
+      if (matchedCat?.parentId && matchedCat.parentId === detailTarget.group.id) {
+        return true;
+      }
+      return (
+        (tx.categoryId && tx.categoryId === detailTarget.group.id) ||
+        txCatName === detailTarget.group.name.trim().toLowerCase()
+      );
+    };
+
+    const months: {
+      prefix: string;
+      shortLabel: string;
+      fullLabel: string;
+      amount: number;
+      txs: ExtratoTransaction[];
+    }[] = [];
+
+    for (let offset = -6; offset <= 0; offset++) {
+      const d = new Date(selectedYear, selectedMonthIdx + offset, 1);
+      const y = d.getFullYear();
+      const m = d.getMonth();
+      const prefix = `${y}-${String(m + 1).padStart(2, "0")}`;
+
+      const monthTxs = allTransactions.filter((tx) => {
+        if (tx.type !== "expense" || tx.isHidden) return false;
+        const dateStr = tx.dateGroup || tx.transactionDate || "";
+        if (!dateStr.startsWith(prefix)) return false;
+        return matchesTx(tx);
+      });
+
+      const sum = monthTxs.reduce((acc, t) => acc + Number(t.amount || 0), 0);
+      months.push({
+        prefix,
+        shortLabel: MONTH_SHORTS[m],
+        fullLabel: `${MONTH_NAMES[m]} ${y}`,
+        amount: Number(sum.toFixed(2)),
+        txs: monthTxs,
+      });
+    }
+
+    const activeMonth = months[detailMonthIdx] || months[months.length - 1];
+    if (
+      detailMonthIdx === 6 &&
+      activeMonth.amount === 0 &&
+      targetItem.amount > 0
+    ) {
+      activeMonth.amount = targetItem.amount;
+    }
+
+    const maxAmount = Math.max(...months.map((m) => m.amount), 1);
+
+    // Subcategorias do mês selecionado com suas transações (usado quando detailTarget.kind === "group")
+    let activeSubcategories: (CategoryItemData & { txs: ExtratoTransaction[] })[] = [];
+    if (!isCategory) {
+      const subMap = new Map<string, CategoryItemData & { txs: ExtratoTransaction[] }>();
+      for (const tx of activeMonth.txs) {
+        const matchedCat =
+          (tx.categoryId && categoryById.get(tx.categoryId)) ||
+          (tx.categoryName && categoryByName.get(tx.categoryName.trim().toLowerCase())) ||
+          undefined;
+        const subId = matchedCat?.id || tx.categoryId || tx.categoryName || "sub";
+        const subName = matchedCat?.name || tx.categoryName || detailTarget.group.name;
+        const existing = subMap.get(subId);
+        if (existing) {
+          existing.amount = Number((existing.amount + Number(tx.amount || 0)).toFixed(2));
+          existing.txs.push(tx);
+        } else {
+          subMap.set(subId, {
+            id: subId,
+            name: subName,
+            color: matchedCat?.color || tx.categoryColor || detailTarget.group.color,
+            icon: matchedCat?.icon || tx.categoryIcon || detailTarget.group.icon,
+            amount: Number(tx.amount || 0),
+            percentage: 0,
+            parentId: matchedCat?.parentId || detailTarget.group.id,
+            txs: [tx],
+          });
+        }
+      }
+      if (subMap.size === 0 && detailMonthIdx === 6) {
+        activeSubcategories = detailTarget.group.subcategories.map((s) => ({
+          ...s,
+          txs: [],
+        }));
+      } else {
+        const totalSub = activeMonth.amount || 1;
+        activeSubcategories = Array.from(subMap.values())
+          .sort((a, b) => b.amount - a.amount)
+          .map((s) => ({
+            ...s,
+            percentage: Math.round((s.amount / totalSub) * 100),
+          }));
+      }
+    }
+
+    return {
+      isCategory,
+      targetItem,
+      parentCat,
+      months,
+      activeMonth,
+      maxAmount,
+      activeSubcategories,
+    };
+  }, [detailTarget, allCategories, allTransactions, selectedYear, selectedMonthIdx, detailMonthIdx]);
+
   return (
     <OverlayScreenShell
       isOpen={isOpen}
@@ -543,29 +718,16 @@ export function SpendingDetailsScreen({
       ariaLabel="Detalhes de gastos do mês"
       isPrivacyHidden={isPrivacyHidden}
       onTogglePrivacy={onTogglePrivacy}
-      ambientVariant="aurora"
+      ambientVariant="none"
       centerSlot={
-        <div className="flex items-center gap-1 liquid-glass-pill rounded-full px-2 py-1.5">
-          <button
-            type="button"
-            onClick={handlePrevMonth}
-            aria-label="Mês anterior"
-            className="p-1 text-zinc-400 hover:text-white transition-colors cursor-pointer"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <span className="text-xs sm:text-sm font-semibold text-white px-2 min-w-[110px] text-center truncate">
-            {monthLabel}
-          </span>
-          <button
-            type="button"
-            onClick={handleNextMonth}
-            aria-label="Próximo mês"
-            className="p-1 text-zinc-400 hover:text-white transition-colors cursor-pointer"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handlePrevMonth}
+          title="Alternar mês"
+          className="ml-auto bg-zinc-900/90 hover:bg-zinc-800 border border-white/[0.08] rounded-full px-4 py-2 text-xs sm:text-sm font-semibold text-white transition-colors cursor-pointer truncate"
+        >
+          {monthLabel}
+        </button>
       }
     >
           {/* Scrollable Body */}
@@ -587,7 +749,7 @@ export function SpendingDetailsScreen({
                 </div>
 
                 {/* Gráfico de Bolhas Proporcionais */}
-                <div className="relative w-full h-[240px] shrink-0 overflow-hidden flex items-center justify-center">
+                <div className="relative w-full h-[260px] shrink-0 overflow-hidden flex items-center justify-center">
                   {bubbles.length > 0 ? (
                     bubbles.map((b) => {
                       const isSelected = selectedCategoryId === b.item.id;
@@ -595,11 +757,7 @@ export function SpendingDetailsScreen({
                         <button
                           key={b.item.id}
                           type="button"
-                          onClick={() =>
-                            setSelectedCategoryId((prev) =>
-                              prev === b.item.id ? null : b.item.id
-                            )
-                          }
+                          onClick={() => openCategoryDetail(b.item)}
                           style={{
                             width: `${b.diameter}px`,
                             height: `${b.diameter}px`,
@@ -614,11 +772,13 @@ export function SpendingDetailsScreen({
                           <CategoryGlyph
                             iconName={b.item.icon}
                             categoryName={b.item.name}
-                            size={b.diameter >= 110 ? 22 : 16}
+                            size={b.diameter >= 135 ? 28 : b.diameter >= 100 ? 22 : 16}
                             color={b.item.color}
                           />
                           <span
-                            className="text-xs sm:text-sm font-semibold"
+                            className={`${
+                              b.diameter >= 135 ? "text-xl" : "text-base"
+                            } font-semibold`}
                             style={{ color: b.item.color }}
                           >
                             {b.item.percentage}%
@@ -637,8 +797,8 @@ export function SpendingDetailsScreen({
               </>
             ) : (
               /* Aba Grupos: Gráfico Donut com Pontas Arredondadas */
-              <div className="relative w-full py-4 flex items-center justify-center">
-                <div className="relative w-[220px] h-[220px] flex items-center justify-center">
+              <div className="relative w-full py-3 flex items-center justify-center">
+                <div className="relative w-[240px] h-[240px] flex items-center justify-center">
                   <svg className="w-full h-full" viewBox="0 0 220 220">
                     <circle
                       cx="110"
@@ -646,7 +806,7 @@ export function SpendingDetailsScreen({
                       r="84"
                       fill="none"
                       stroke="rgba(255,255,255,0.08)"
-                      strokeWidth="18"
+                      strokeWidth="20"
                     />
                     {donutSegments.map((seg) => (
                       <circle
@@ -656,7 +816,7 @@ export function SpendingDetailsScreen({
                         r="84"
                         fill="none"
                         stroke={seg.color}
-                        strokeWidth="18"
+                        strokeWidth="20"
                         strokeDasharray={seg.dashArray}
                         strokeDashoffset={seg.dashOffset}
                         strokeLinecap="round"
@@ -691,30 +851,27 @@ export function SpendingDetailsScreen({
               value={activeTab}
               onChange={(tab) => setActiveTab(tab)}
               className="shrink-0"
+              variant="solid"
             />
 
-            {/* Lista Detalhada */}
+            {/* Lista Detalhada (fundo transparente) */}
             {activeTab === "categorias" ? (
-              <div className="rounded-[28px] liquid-glass-card p-3 flex flex-col gap-1">
+              <div className="flex flex-col gap-1">
                 {categoryItems.length > 0 ? (
                   categoryItems.map((cat) => {
                     const isHighlighted = selectedCategoryId === cat.id;
                     return (
                       <div
                         key={cat.id}
-                        onClick={() =>
-                          setSelectedCategoryId((prev) =>
-                            prev === cat.id ? null : cat.id
-                          )
-                        }
-                        className={`flex items-center justify-between px-3 py-2.5 rounded-2xl transition-colors cursor-pointer ${
+                        onClick={() => openCategoryDetail(cat)}
+                        className={`flex items-center justify-between px-1 py-2.5 rounded-xl transition-colors cursor-pointer ${
                           isHighlighted
-                            ? "bg-white/[0.08] border border-white/15"
-                            : "hover:bg-white/[0.04] border border-transparent"
+                            ? "bg-white/[0.06]"
+                            : "hover:bg-white/[0.03]"
                         }`}
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
-                          <div className="w-11 h-11 rounded-full bg-white/[0.06] border border-white/[0.08] flex items-center justify-center shrink-0">
+                          <div className="w-10 h-10 rounded-full bg-zinc-900 border border-white/[0.08] flex items-center justify-center shrink-0">
                             <CategoryGlyph
                               iconName={cat.icon}
                               categoryName={cat.name}
@@ -754,22 +911,20 @@ export function SpendingDetailsScreen({
                 {groupItems.length > 0 ? (
                   groupItems.map((grp, grpIdx) => {
                     const isExpanded =
-                      expandedGroups[grp.id] !== undefined
-                        ? expandedGroups[grp.id]
+                      expandedGroupId !== undefined
+                        ? expandedGroupId === grp.id
                         : grpIdx === 0;
                     return (
                       <div
                         key={grp.id}
-                        className="rounded-[28px] liquid-glass-card overflow-hidden"
+                        className="rounded-[22px] bg-[#141417] border border-white/[0.08] overflow-hidden"
                       >
                         <button
                           type="button"
                           onClick={() =>
-                            setExpandedGroups((prev) => ({
-                              ...prev,
-                              [grp.id]: !isExpanded,
-                            }))
+                            setExpandedGroupId(isExpanded ? null : grp.id)
                           }
+                          aria-expanded={isExpanded}
                           className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-white/[0.03] transition-colors cursor-pointer"
                         >
                           <div className="flex items-center gap-3.5 min-w-0">
@@ -802,56 +957,61 @@ export function SpendingDetailsScreen({
                             >
                               R$ {formatCurrency(grp.amount)}
                             </span>
-                            {isExpanded ? (
-                              <ChevronUp className="w-4 h-4 text-zinc-400" />
-                            ) : (
-                              <ChevronDown className="w-4 h-4 text-zinc-400" />
-                            )}
+                            <ChevronDown
+                              className={`w-4 h-4 text-zinc-400 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                                isExpanded ? "rotate-180" : "rotate-0"
+                              }`}
+                            />
                           </div>
                         </button>
 
-                        {isExpanded && (
-                          <div className="border-t border-white/[0.06] px-4 pt-2 pb-1 flex flex-col">
-                            {grp.subcategories.map((sub) => (
-                              <div
-                                key={sub.id}
-                                className="flex items-center justify-between py-2.5"
-                              >
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <div className="w-9 h-9 rounded-full bg-white/[0.06] border border-white/[0.06] flex items-center justify-center shrink-0">
-                                    <CategoryGlyph
-                                      iconName={sub.icon}
-                                      categoryName={sub.name}
-                                      size={16}
-                                      color={sub.color}
-                                    />
+                        <div
+                          className={`grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                            isExpanded
+                              ? "grid-rows-[1fr] opacity-100"
+                              : "grid-rows-[0fr] opacity-0 pointer-events-none"
+                          }`}
+                        >
+                          <div className="overflow-hidden">
+                            <div className="border-t border-white/[0.06] px-4 pt-2 pb-1 flex flex-col">
+                              {grp.subcategories.map((sub) => (
+                                <div
+                                  key={sub.id}
+                                  className="flex items-center justify-between py-2.5"
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div className="w-9 h-9 rounded-full bg-zinc-900 border border-white/[0.08] flex items-center justify-center shrink-0">
+                                      <CategoryGlyph
+                                        iconName={sub.icon}
+                                        categoryName={sub.name}
+                                        size={16}
+                                        color={sub.color}
+                                      />
+                                    </div>
+                                    <span className="text-sm font-medium text-zinc-200 truncate">
+                                      {sub.name}
+                                    </span>
                                   </div>
-                                  <span className="text-sm font-medium text-zinc-200 truncate">
-                                    {sub.name}
+                                  <span
+                                    className={`text-sm font-semibold text-white shrink-0 ml-3 ${
+                                      isPrivacyHidden ? "balance-blur" : ""
+                                    }`}
+                                  >
+                                    R$ {formatCurrency(sub.amount)}
                                   </span>
                                 </div>
-                                <span
-                                  className={`text-sm font-semibold text-white shrink-0 ml-3 ${
-                                    isPrivacyHidden ? "balance-blur" : ""
-                                  }`}
-                                >
-                                  R$ {formatCurrency(sub.amount)}
-                                </span>
-                              </div>
-                            ))}
+                              ))}
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onClose();
-                                onViewExtrato?.();
-                              }}
-                              className="w-full py-3 mt-1 text-center text-xs font-semibold text-zinc-200 hover:text-white transition-colors cursor-pointer"
-                            >
-                              Ver detalhes
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => openGroupDetail(grp)}
+                                className="w-full py-3 mt-1 text-center text-xs font-semibold text-zinc-200 hover:text-white transition-colors cursor-pointer"
+                              >
+                                Ver detalhes
+                              </button>
+                            </div>
                           </div>
-                        )}
+                        </div>
                       </div>
                     );
                   })
@@ -863,6 +1023,384 @@ export function SpendingDetailsScreen({
               </div>
             )}
           </div>
+
+          {/* Tela de Especificação da Categoria ou Grupo */}
+          {detailTarget && detailData && (
+            <Portal>
+              <div
+                className="fixed inset-0 z-[120] flex justify-center bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+                role="dialog"
+                aria-modal="true"
+                aria-label={detailData.targetItem.name}
+              >
+                <div className="w-full max-w-full sm:max-w-[440px] md:max-w-[460px] h-full sm:h-[calc(100vh-3rem)] sm:my-6 bg-black text-white flex flex-col relative sm:rounded-[44px] sm:border sm:border-zinc-800/80 overflow-hidden shadow-2xl">
+                  {/* Top Header: Botão X à esquerda + Olho à direita */}
+                  <header className="px-4 sm:px-5 pt-4 pb-3 flex items-center justify-between shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setDetailTarget(null)}
+                      aria-label="Fechar detalhes"
+                      className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center text-white transition-colors cursor-pointer"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={onTogglePrivacy}
+                      aria-label={isPrivacyHidden ? "Mostrar valores" : "Ocultar valores"}
+                      className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center text-white transition-colors cursor-pointer"
+                    >
+                      {isPrivacyHidden ? (
+                        <EyeOff className="w-5 h-5" />
+                      ) : (
+                        <Eye className="w-5 h-5" />
+                      )}
+                    </button>
+                  </header>
+
+                  {/* Scrollable Content */}
+                  <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-8 flex flex-col gap-6">
+                    {/* Hero */}
+                    <div className="pt-1 flex flex-col items-start">
+                      <div className="flex items-center gap-3">
+                        {detailData.isCategory ? (
+                          <div className="w-10 h-10 rounded-full bg-zinc-900 border border-white/[0.08] flex items-center justify-center shrink-0">
+                            <CategoryGlyph
+                              iconName={detailData.targetItem.icon}
+                              categoryName={detailData.targetItem.name}
+                              size={18}
+                              color={detailData.targetItem.color}
+                            />
+                          </div>
+                        ) : (
+                          <div
+                            className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-sm"
+                            style={{ backgroundColor: detailData.targetItem.color }}
+                          >
+                            <CategoryGlyph
+                              iconName={detailData.targetItem.icon}
+                              categoryName={detailData.targetItem.name}
+                              size={18}
+                              color="#ffffff"
+                            />
+                          </div>
+                        )}
+                        <h2 className="text-lg font-bold text-white">
+                          {detailData.targetItem.name}
+                        </h2>
+                      </div>
+
+                      <p
+                        className={`text-4xl font-extrabold tracking-tight text-white mt-3 ${
+                          isPrivacyHidden ? "balance-blur" : ""
+                        }`}
+                      >
+                        R$ {formatCurrency(detailData.activeMonth.amount)}
+                      </p>
+
+                      <p className="text-sm text-zinc-400 mt-1">
+                        Gastos em {detailData.activeMonth.fullLabel}
+                      </p>
+
+                      {detailData.isCategory && (
+                        <div className="mt-2.5 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-900 border border-white/[0.08]">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{
+                              backgroundColor:
+                                detailData.parentCat?.color || detailData.targetItem.color,
+                            }}
+                          />
+                          <span className="text-xs font-medium text-zinc-200">
+                            {detailData.parentCat?.name || detailData.targetItem.name}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Gráfico de 7 Meses */}
+                    <div className="grid grid-cols-7 gap-2 pt-2 items-end h-48">
+                      {detailData.months.map((m, idx) => {
+                        const isSelected = detailMonthIdx === idx;
+                        const hasAmount = m.amount > 0;
+                        const barHeight = hasAmount
+                          ? Math.max(
+                              32,
+                              Math.round((m.amount / detailData.maxAmount) * 152)
+                            )
+                          : 32;
+
+                        return (
+                          <button
+                            key={m.prefix}
+                            type="button"
+                            onClick={() => setDetailMonthIdx(idx)}
+                            className="flex flex-col items-center justify-end gap-2.5 h-full cursor-pointer group"
+                            title={`${m.fullLabel}: R$ ${formatCurrency(m.amount)}`}
+                          >
+                            <div className="w-full flex-1 flex items-end justify-center">
+                              {hasAmount ? (
+                                <div
+                                  className={`w-8 sm:w-9 rounded-full transition-all duration-300 ${
+                                    isSelected
+                                      ? "opacity-100"
+                                      : "opacity-55 group-hover:opacity-85"
+                                  }`}
+                                  style={{
+                                    height: `${barHeight}px`,
+                                    backgroundColor: detailData.targetItem.color,
+                                  }}
+                                />
+                              ) : (
+                                <div
+                                  className={`w-8 h-8 rounded-full border border-dashed transition-colors ${
+                                    isSelected
+                                      ? "border-zinc-400"
+                                      : "border-zinc-700/80 group-hover:border-zinc-500"
+                                  }`}
+                                />
+                              )}
+                            </div>
+
+                            <span
+                              className={`text-[11px] font-medium ${
+                                isSelected ? "text-white font-semibold" : "text-zinc-500"
+                              }`}
+                            >
+                              {m.shortLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Segmented Control exclusivo quando aberto via "Ver detalhes" de Grupos */}
+                    {!detailData.isCategory && (
+                      <SegmentedControl
+                        options={[
+                          { value: "lancamentos", label: "Últimos lançamentos" },
+                          { value: "subcategorias", label: "Subcategorias" },
+                        ]}
+                        value={groupDetailTab}
+                        onChange={(tab) => setGroupDetailTab(tab)}
+                        variant="solid"
+                      />
+                    )}
+
+                    {/* Conteúdo: Lançamentos ou Subcategorias */}
+                    {detailData.isCategory || groupDetailTab === "lancamentos" ? (
+                      <div className="flex flex-col gap-2">
+                        {detailData.activeMonth.txs.length > 0 ? (
+                          detailData.activeMonth.txs.map((tx) => {
+                            const dateParts = (tx.dateGroup || tx.transactionDate || "")
+                              .split("T")[0]
+                              .split("-");
+                            const monthIdx =
+                              dateParts.length === 3 ? parseInt(dateParts[1], 10) - 1 : -1;
+                            const dayNum =
+                              dateParts.length === 3 ? parseInt(dateParts[2], 10) : 0;
+                            const txDateLabel =
+                              monthIdx >= 0 && dayNum > 0
+                                ? `${MONTH_NAMES[monthIdx]} ${dayNum}`
+                                : tx.formattedDate || "";
+                            const txCatName = tx.categoryName || detailData.targetItem.name;
+                            const txCatColor = tx.categoryColor || detailData.targetItem.color;
+                            const txCatIcon = tx.categoryIcon || detailData.targetItem.icon;
+
+                            return (
+                              <div
+                                key={tx.id}
+                                className="flex items-center justify-between py-2.5 px-1"
+                              >
+                                <div className="flex items-center gap-3.5 min-w-0">
+                                  <div className="w-10 h-10 rounded-full bg-zinc-900 border border-white/[0.08] flex items-center justify-center shrink-0">
+                                    <CategoryGlyph
+                                      iconName={txCatIcon}
+                                      categoryName={txCatName}
+                                      size={18}
+                                      color={txCatColor}
+                                    />
+                                  </div>
+                                  <div className="flex flex-col min-w-0">
+                                    <span className="text-sm font-bold text-white truncate">
+                                      {tx.title}
+                                    </span>
+                                    <span className="text-xs text-zinc-400 truncate">
+                                      {txDateLabel} • {txCatName}
+                                    </span>
+                                    <span className="text-xs text-zinc-500 truncate">
+                                      {tx.accountOrCard || tx.accountName || "Carteira"}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <span
+                                  className={`text-sm font-bold text-[#ff5252] shrink-0 ml-3 ${
+                                    isPrivacyHidden ? "balance-blur" : ""
+                                  }`}
+                                >
+                                  -R$ {formatCurrency(Number(tx.amount || 0))}
+                                </span>
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <p className="text-xs text-zinc-500 py-4 text-center">
+                            Nenhum lançamento encontrado em {detailData.activeMonth.fullLabel}.
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-3">
+                        {detailData.activeSubcategories.length > 0 ? (
+                          detailData.activeSubcategories.map((sub, subIdx) => {
+                            const isSubExpanded =
+                              expandedDetailSubId !== undefined
+                                ? expandedDetailSubId === sub.id
+                                : subIdx === 0;
+                            return (
+                              <div
+                                key={sub.id}
+                                className="rounded-[22px] bg-[#141417] border border-white/[0.08] overflow-hidden"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedDetailSubId(isSubExpanded ? null : sub.id)
+                                  }
+                                  aria-expanded={isSubExpanded}
+                                  className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-white/[0.03] transition-colors cursor-pointer"
+                                >
+                                  <div className="flex items-center gap-3.5 min-w-0">
+                                    <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0">
+                                      <CategoryGlyph
+                                        iconName={sub.icon}
+                                        categoryName={sub.name}
+                                        size={20}
+                                        color={sub.color}
+                                      />
+                                    </div>
+                                    <div className="flex flex-col items-start min-w-0">
+                                      <span className="text-sm font-semibold text-white truncate">
+                                        {sub.name}
+                                      </span>
+                                      <span
+                                        className={`text-xs text-zinc-400 ${
+                                          isPrivacyHidden ? "balance-blur" : ""
+                                        }`}
+                                      >
+                                        R$ {formatCurrency(sub.amount)}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <ChevronDown
+                                    className={`w-4 h-4 text-zinc-400 shrink-0 ml-3 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                                      isSubExpanded ? "rotate-180" : "rotate-0"
+                                    }`}
+                                  />
+                                </button>
+
+                                <div
+                                  className={`grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                                    isSubExpanded
+                                      ? "grid-rows-[1fr] opacity-100"
+                                      : "grid-rows-[0fr] opacity-0 pointer-events-none"
+                                  }`}
+                                >
+                                  <div className="overflow-hidden">
+                                    <div className="border-t border-white/[0.06] px-4 py-2 flex flex-col gap-1">
+                                      {sub.txs.length > 0 ? (
+                                        sub.txs.map((tx) => {
+                                          const dateParts = (tx.dateGroup || tx.transactionDate || "")
+                                            .split("T")[0]
+                                            .split("-");
+                                          const mIdx =
+                                            dateParts.length === 3
+                                              ? parseInt(dateParts[1], 10) - 1
+                                              : -1;
+                                          const dNum =
+                                            dateParts.length === 3
+                                              ? parseInt(dateParts[2], 10)
+                                              : 0;
+                                          const txDateLabel =
+                                            mIdx >= 0 && dNum > 0
+                                              ? `${MONTH_NAMES[mIdx]} ${dNum}`
+                                              : tx.formattedDate || "";
+
+                                          return (
+                                            <div
+                                              key={tx.id}
+                                              className="flex items-center justify-between py-2"
+                                            >
+                                              <div className="flex items-center gap-3 min-w-0">
+                                                <div className="w-9 h-9 rounded-full bg-zinc-900 border border-white/[0.08] flex items-center justify-center shrink-0">
+                                                  <CategoryGlyph
+                                                    iconName={sub.icon}
+                                                    categoryName={sub.name}
+                                                    size={16}
+                                                    color={sub.color}
+                                                  />
+                                                </div>
+                                                <div className="flex flex-col min-w-0">
+                                                  <span className="text-sm font-bold text-white truncate">
+                                                    {tx.title}
+                                                  </span>
+                                                  <span className="text-xs text-zinc-400 truncate">
+                                                    {txDateLabel} • {sub.name}
+                                                  </span>
+                                                </div>
+                                              </div>
+
+                                              <span
+                                                className={`text-sm font-bold text-[#ff5252] shrink-0 ml-3 ${
+                                                  isPrivacyHidden ? "balance-blur" : ""
+                                                }`}
+                                              >
+                                                -R$ {formatCurrency(Number(tx.amount || 0))}
+                                              </span>
+                                            </div>
+                                          );
+                                        })
+                                      ) : (
+                                        <p className="text-xs text-zinc-500 py-2 text-center">
+                                          Nenhum lançamento nesta subcategoria.
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <p className="text-xs text-zinc-500 py-4 text-center">
+                            Nenhuma subcategoria encontrada em {detailData.activeMonth.fullLabel}.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Botão Inferior: Ver todos lançamentos */}
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDetailTarget(null);
+                          onClose();
+                          onViewExtrato?.();
+                        }}
+                        className="w-full py-3.5 px-4 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-sm font-semibold text-white transition-colors cursor-pointer text-center"
+                      >
+                        Ver todos lançamentos
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </Portal>
+          )}
     </OverlayScreenShell>
   );
 }

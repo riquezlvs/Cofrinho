@@ -508,7 +508,40 @@ export function BentoDashboardGrid({
 
         {/* Widget 7: Gastos por Categoria (Gastos • este mês com barra segmentada) */}
         {(() => {
-          const activeCats = categories.filter((c) => c.amount > 0);
+          const propActiveCats = categories.filter((c) => c.amount > 0);
+          let activeCats = propActiveCats;
+
+          if (activeCats.length === 0 && allTransactions.length > 0) {
+            const now = new Date();
+            const prefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+            const map = new Map<string, { name: string; color: string; amount: number }>();
+            for (const tx of allTransactions) {
+              if (tx.type !== "expense" || tx.isHidden || tx.status === "pending") continue;
+              const d = (tx.dateGroup || tx.transactionDate || "").split("T")[0];
+              if (!d.startsWith(prefix)) continue;
+              const name = tx.categoryName || "Outros";
+              const existing = map.get(name);
+              if (existing) {
+                existing.amount += Number(tx.amount || 0);
+              } else {
+                map.set(name, {
+                  name,
+                  color: tx.categoryColor || "#ccff00",
+                  amount: Number(tx.amount || 0),
+                });
+              }
+            }
+            activeCats = Array.from(map.values())
+              .filter((c) => c.amount > 0)
+              .sort((a, b) => b.amount - a.amount)
+              .map((c) => ({
+                ...c,
+                percentage: 0,
+                dashArray: "",
+                dashOffset: 0,
+              }));
+          }
+
           const totalCatAmt = activeCats.reduce((sum, c) => sum + c.amount, 0);
           const displaySpent = totalMonthSpent !== undefined ? totalMonthSpent : totalCatAmt;
           const fallbackColors = ["#ff6b00", "#ccff00", "#38bdf8", "#a855f7", "#ec4899"];

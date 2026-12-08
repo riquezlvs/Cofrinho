@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Calendar,
   Check,
@@ -10,6 +10,7 @@ import {
   Plus,
   Repeat,
   Search,
+  X,
 } from "lucide-react";
 import {
   ExtratoTransaction,
@@ -19,7 +20,7 @@ import {
 } from "@/types/finance";
 import { TransactionIcon } from "@/components/finance/TransactionIcon";
 import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
-import { BottomSheetModal } from "@/components/ui/BottomSheetModal";
+import { Portal } from "@/components/ui/Portal";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { updateTransactionAction } from "@/app/actions/transactions";
 import { detectBrand } from "@/lib/brands";
@@ -106,6 +107,21 @@ export function SubscriptionsDetailsScreen({
   const [selectedTxIds, setSelectedTxIds] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isAddModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsAddModalOpen(false);
+        setSelectedTxIds([]);
+        setSearchQuery("");
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [isAddModalOpen]);
 
   const items = useMemo(
     () => subscriptions.items || [],
@@ -297,19 +313,10 @@ export function SubscriptionsDetailsScreen({
   };
 
   const renderSubscriptionRow = (item: SubscriptionItem) => {
-    const dateLabel =
+    const recurrenceText =
       item.status === "paid"
-        ? formatShortDate(item.lastPaidDate || item.nextBillingDate)
-        : formatShortDate(item.nextBillingDate);
-
-    const statusText =
-      item.status === "paid"
-        ? `${dateLabel} • Pago`
-        : item.daysUntilNext === 0
-        ? `${dateLabel} • Hoje`
-        : item.daysUntilNext === 1
-        ? `${dateLabel} • Amanhã`
-        : `${dateLabel} • Em ${item.daysUntilNext} dias`;
+        ? `Pago todo dia ${item.billingDay}`
+        : `Vence todo dia ${item.billingDay}`;
 
     const hasMatchingTx = Boolean(
       allTransactions?.some((t) => t.id === item.id)
@@ -335,7 +342,7 @@ export function SubscriptionsDetailsScreen({
             onSelectTransaction(item.id);
           }
         }}
-        className={`flex items-center justify-between py-3 px-2 rounded-2xl hover:bg-white/[0.05] transition-colors ${
+        className={`flex items-center justify-between py-2.5 px-1 rounded-xl hover:bg-white/[0.03] transition-colors ${
           hasMatchingTx && onSelectTransaction ? "cursor-pointer active:scale-[0.99]" : ""
         }`}
       >
@@ -364,12 +371,8 @@ export function SubscriptionsDetailsScreen({
             <p className="text-sm font-semibold text-white truncate">
               {item.name}
             </p>
-            <p
-              className={`text-xs font-medium mt-0.5 ${
-                item.status === "paid" ? "text-[#a3e635]" : "text-amber-400"
-              }`}
-            >
-              {statusText}
+            <p className="text-xs text-zinc-400 mt-0.5 truncate">
+              {recurrenceText}
             </p>
           </div>
         </div>
@@ -392,9 +395,9 @@ export function SubscriptionsDetailsScreen({
       ariaLabel="Assinaturas"
       isPrivacyHidden={isPrivacyHidden}
       onTogglePrivacy={onTogglePrivacy}
-      ambientVariant="aurora"
+      ambientVariant="none"
       rightSlot={
-        <div className="h-11 p-1 rounded-full liquid-glass flex items-center">
+        <div className="h-11 p-1 rounded-full bg-zinc-900/90 border border-white/[0.08] flex items-center">
           <button
             type="button"
             onClick={() => setViewMode("list")}
@@ -427,12 +430,12 @@ export function SubscriptionsDetailsScreen({
             {viewMode === "list" ? (
               <>
                 {/* Hero Summary */}
-                <div className="pt-2 pb-5">
+                <div className="pt-2 pb-6">
                   <p className="text-xs font-medium text-zinc-400">
                     Compromisso Mensal
                   </p>
                   <h2
-                    className={`text-[34px] font-extrabold tracking-tight text-white mt-0.5 leading-tight ${
+                    className={`text-4xl font-extrabold tracking-tight text-white mt-0.5 leading-tight ${
                       isPrivacyHidden ? "balance-blur" : ""
                     }`}
                   >
@@ -445,16 +448,108 @@ export function SubscriptionsDetailsScreen({
                       setErrorMsg(null);
                       setIsAddModalOpen(true);
                     }}
-                    className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-full liquid-glass-btn text-sm font-semibold text-white cursor-pointer"
+                    className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 transition-colors text-sm font-semibold text-white cursor-pointer"
                   >
-                    <Plus className="w-4 h-4 text-[#ccff00]" />
+                    <Plus className="w-4 h-4 text-zinc-300" />
                     <span>Adicionar assinatura</span>
                   </button>
                 </div>
 
-                <div className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-2">
+                {/* Próximos pagamentos do mês (carrossel de cards) */}
+                {items.length > 0 && (
+                  <div className="pb-7 flex flex-col gap-3">
+                    <h3 className="text-sm font-medium text-zinc-400">
+                      Próximos pagamentos de {MONTH_NAMES[calMonthIdx].toLowerCase()}
+                    </h3>
+                    <div className="flex items-stretch gap-3 overflow-x-auto pb-1 no-scrollbar">
+                      {items.map((item) => {
+                        const hasMatchingTx = Boolean(
+                          allTransactions?.some((t) => t.id === item.id)
+                        );
+                        const dueLabel =
+                          item.billingDay === calTodayDay || item.daysUntilNext === 0
+                            ? "Pag. hoje"
+                            : item.daysUntilNext === 1
+                            ? "Pag. amanhã"
+                            : item.status === "paid"
+                            ? `Pago dia ${item.billingDay}`
+                            : `Dia ${item.billingDay}`;
+
+                        return (
+                          <div
+                            key={`upcoming-${item.id}`}
+                            onClick={() => {
+                              if (hasMatchingTx && onSelectTransaction) {
+                                onSelectTransaction(item.id);
+                              }
+                            }}
+                            role={hasMatchingTx && onSelectTransaction ? "button" : undefined}
+                            tabIndex={hasMatchingTx && onSelectTransaction ? 0 : undefined}
+                            onKeyDown={(e) => {
+                              if (
+                                hasMatchingTx &&
+                                onSelectTransaction &&
+                                (e.key === "Enter" || e.key === " ")
+                              ) {
+                                e.preventDefault();
+                                onSelectTransaction(item.id);
+                              }
+                            }}
+                            className={`w-[138px] shrink-0 rounded-[22px] bg-[#16161a] border border-white/[0.08] p-4 flex flex-col items-center text-center gap-1.5 transition-colors ${
+                              hasMatchingTx && onSelectTransaction
+                                ? "cursor-pointer hover:border-white/20 active:scale-[0.98]"
+                                : ""
+                            }`}
+                          >
+                            <div className="relative mb-1">
+                              {item.domain ? (
+                                <TransactionIcon
+                                  title={item.name}
+                                  categoryIcon={item.categoryIcon || "cart"}
+                                  domain={item.domain}
+                                  type="expense"
+                                  size={46}
+                                />
+                              ) : (
+                                <div className="w-[46px] h-[46px] rounded-full bg-zinc-800 border border-white/10 flex items-center justify-center text-sm font-bold text-zinc-200">
+                                  {item.name.slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <span
+                                className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#18181b] border border-white/15 flex items-center justify-center text-zinc-300 shadow"
+                                title={item.accountOrCardName || "Assinatura mensal"}
+                              >
+                                {item.paymentMethod === "credit" ? (
+                                  <CreditCard className="w-2.5 h-2.5" />
+                                ) : (
+                                  <Repeat className="w-2.5 h-2.5" />
+                                )}
+                              </span>
+                            </div>
+
+                            <span className="text-xs font-semibold text-zinc-300 uppercase truncate max-w-full">
+                              {item.name}
+                            </span>
+                            <span
+                              className={`text-sm font-bold text-white ${
+                                isPrivacyHidden ? "balance-blur" : ""
+                              }`}
+                            >
+                              R$ {formatCurrency(item.amount)}
+                            </span>
+                            <span className="text-xs text-zinc-400">
+                              {dueLabel}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-2">
                   {/* Count & Month Summary Row */}
-                  <div className="flex items-center justify-between pb-3 border-b border-white/[0.08] text-xs font-medium text-zinc-400">
+                  <div className="flex items-center justify-between pb-2 text-xs font-medium text-zinc-400">
                     <span>
                       {subscriptions.activeCount}{" "}
                       {subscriptions.activeCount === 1 ? "assinatura" : "assinaturas"}
@@ -470,7 +565,7 @@ export function SubscriptionsDetailsScreen({
                       items.map(renderSubscriptionRow)
                     ) : (
                       <div className="py-10 text-center flex flex-col items-center gap-2">
-                        <div className="w-12 h-12 rounded-full liquid-glass flex items-center justify-center text-zinc-400">
+                        <div className="w-12 h-12 rounded-full bg-white/[0.06] border border-white/10 flex items-center justify-center text-zinc-400">
                           <Repeat className="w-5 h-5" />
                         </div>
                         <p className="text-sm font-semibold text-white mt-1">
@@ -502,6 +597,7 @@ export function SubscriptionsDetailsScreen({
                     setCalendarSubMode(mode);
                     if (mode === "mensal") setSelectedDay(null);
                   }}
+                  variant="solid"
                 />
 
                 {calendarSubMode === "mensal" ? (
@@ -538,7 +634,7 @@ export function SubscriptionsDetailsScreen({
                                 setCalendarSubMode("diaria");
                               }
                             }}
-                            className={`min-h-[62px] rounded-xl liquid-glass-surface-subtle p-1.5 flex flex-col justify-between items-start transition-colors ${
+                            className={`min-h-[62px] rounded-xl bg-white/[0.04] border border-white/[0.06] p-1.5 flex flex-col justify-between items-start transition-colors ${
                               daySubs.length > 0
                                 ? "border-white/20 hover:border-white/35 cursor-pointer"
                                 : isToday
@@ -605,35 +701,61 @@ export function SubscriptionsDetailsScreen({
                           </div>
 
                           {/* Right: Subscriptions for this day + Total */}
-                          <div className="flex-1 min-w-0 flex flex-col gap-3 pt-4">
-                            {group.items.map((item) => (
-                              <div
-                                key={item.id}
-                                className="flex items-center gap-3 min-w-0"
-                              >
-                                <TransactionIcon
-                                  title={item.name}
-                                  categoryIcon={item.categoryIcon || "cart"}
-                                  domain={item.domain}
-                                  type="expense"
-                                  size={38}
-                                />
-                                <div className="min-w-0">
-                                  <p className="text-sm font-semibold text-white truncate">
-                                    {item.name}
-                                  </p>
-                                  <p
-                                    className={`text-xs font-medium text-zinc-400 ${
-                                      isPrivacyHidden ? "balance-blur" : ""
-                                    }`}
-                                  >
-                                    R$ {formatCurrency(item.amount)}
-                                  </p>
+                          <div className="flex-1 min-w-0 flex flex-col gap-2.5 pt-4">
+                            {group.items.map((item) => {
+                              const hasMatchingTx = Boolean(
+                                allTransactions?.some((t) => t.id === item.id)
+                              );
+                              return (
+                                <div
+                                  key={item.id}
+                                  onClick={() => {
+                                    if (hasMatchingTx && onSelectTransaction) {
+                                      onSelectTransaction(item.id);
+                                    }
+                                  }}
+                                  role={hasMatchingTx && onSelectTransaction ? "button" : undefined}
+                                  tabIndex={hasMatchingTx && onSelectTransaction ? 0 : undefined}
+                                  onKeyDown={(e) => {
+                                    if (
+                                      hasMatchingTx &&
+                                      onSelectTransaction &&
+                                      (e.key === "Enter" || e.key === " ")
+                                    ) {
+                                      e.preventDefault();
+                                      onSelectTransaction(item.id);
+                                    }
+                                  }}
+                                  className={`rounded-2xl bg-[#16161a] border border-white/[0.08] px-4 py-3.5 flex items-center gap-3.5 min-w-0 transition-colors ${
+                                    hasMatchingTx && onSelectTransaction
+                                      ? "cursor-pointer hover:border-white/20 active:scale-[0.99]"
+                                      : ""
+                                  }`}
+                                >
+                                  <TransactionIcon
+                                    title={item.name}
+                                    categoryIcon={item.categoryIcon || "cart"}
+                                    domain={item.domain}
+                                    type="expense"
+                                    size={40}
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-semibold text-white truncate">
+                                      {item.name}
+                                    </p>
+                                    <p
+                                      className={`text-xs font-medium text-zinc-400 mt-0.5 ${
+                                        isPrivacyHidden ? "balance-blur" : ""
+                                      }`}
+                                    >
+                                      R$ {formatCurrency(item.amount)}
+                                    </p>
+                                  </div>
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
 
-                            <p className="text-xs text-zinc-400 pt-1">
+                            <p className="text-xs text-zinc-400 text-center pt-1.5">
                               Total a ser pago no dia:{" "}
                               <span
                                 className={`font-bold text-white ${
@@ -658,114 +780,143 @@ export function SubscriptionsDetailsScreen({
           </div>
 
           {/* Modal: Encontre uma transação recorrente para definir como assinatura */}
-          <BottomSheetModal
-            isOpen={isAddModalOpen}
-            onClose={() => {
-              setIsAddModalOpen(false);
-              setSelectedTxIds([]);
-              setSearchQuery("");
-            }}
-            title="Adicionar assinatura"
-            subtitle="Selecione uma transação recorrente"
-            maxHeightClass="h-[85vh]"
-            noPadding
-          >
-            <div className="flex-1 flex flex-col min-h-0">
-              <div className="px-5 pt-4 pb-3 shrink-0">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-zinc-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Buscar transação"
-                    className="w-full rounded-full liquid-glass-input pl-11 pr-4 py-3 text-sm text-white placeholder:text-zinc-500"
-                  />
+          {isAddModalOpen && (
+            <Portal>
+              <div
+                className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm sm:p-4 animate-in fade-in duration-200"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Assinaturas"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) {
+                    setIsAddModalOpen(false);
+                    setSelectedTxIds([]);
+                    setSearchQuery("");
+                  }
+                }}
+              >
+                <div className="w-full max-w-[460px] h-[92vh] sm:h-[85vh] bg-black rounded-t-[32px] sm:rounded-[32px] sm:border sm:border-zinc-800/80 text-white flex flex-col overflow-hidden shadow-2xl">
+                  {/* Top Bar: Título centralizado + botão X à direita */}
+                  <div className="relative flex items-center justify-center px-5 pt-5 pb-3 shrink-0">
+                    <h2 className="text-sm font-semibold text-white">
+                      Assinaturas
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAddModalOpen(false);
+                        setSelectedTxIds([]);
+                        setSearchQuery("");
+                      }}
+                      aria-label="Fechar"
+                      className="absolute right-5 top-4 w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center text-white transition-colors cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Título e Busca */}
+                  <div className="px-5 pt-4 pb-3 shrink-0 flex flex-col gap-5">
+                    <p className="text-lg font-semibold text-white leading-snug">
+                      Encontre uma transação recorrente para definir como assinatura
+                    </p>
+
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-zinc-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Buscar transação"
+                        className="w-full rounded-full bg-[#121215] border border-white/10 focus:outline-none focus:border-white/25 pl-11 pr-4 py-3 text-sm text-white placeholder:text-zinc-500"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Lista de transações candidatas */}
+                  <div className="flex-1 overflow-y-auto px-5 pb-4 space-y-1.5">
+                    {candidateTransactions.length > 0 ? (
+                      candidateTransactions.map((tx) => {
+                        const isSelected = selectedTxIds.includes(tx.id);
+                        return (
+                          <button
+                            key={tx.id}
+                            type="button"
+                            onClick={() => toggleSelectTx(tx.id)}
+                            className={`w-full flex items-center justify-between p-3 rounded-2xl border transition-colors text-left cursor-pointer ${
+                              isSelected
+                                ? "bg-white/[0.08] border-white/25"
+                                : "bg-transparent border-transparent hover:bg-white/[0.04]"
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <TransactionIcon
+                                title={tx.title}
+                                categoryIcon={tx.categoryIcon || "cart"}
+                                domain={tx.domain}
+                                type="expense"
+                                size={40}
+                              />
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-white truncate">
+                                  {tx.title}
+                                </p>
+                                <p className="text-xs text-zinc-400">
+                                  {formatShortDate(tx.transactionDate)}
+                                  {tx.accountOrCard ? ` • ${tx.accountOrCard}` : ""}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-3 shrink-0 ml-2">
+                              <span
+                                className={`text-sm font-bold text-white ${
+                                  isPrivacyHidden ? "balance-blur" : ""
+                                }`}
+                              >
+                                R$ {formatCurrency(tx.amount)}
+                              </span>
+                              <span
+                                className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
+                                  isSelected
+                                    ? "bg-white border-white text-black"
+                                    : "border-zinc-600 text-transparent"
+                                }`}
+                              >
+                                <Check className="w-3 h-3 stroke-[3]" />
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <p className="text-xs text-zinc-500 text-center py-8">
+                        Nenhuma transação encontrada para marcar como assinatura.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Footer CTA branco */}
+                  <div className="px-5 pt-3 pb-6 shrink-0">
+                    {errorMsg && (
+                      <p className="text-xs text-rose-400 font-medium mb-2 text-center">
+                        {errorMsg}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={selectedTxIds.length === 0 || isSubmitting}
+                      onClick={handleMarkAsSubscription}
+                      className="w-full py-3.5 rounded-full bg-white text-black hover:bg-zinc-200 transition-colors disabled:opacity-40 font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                      <span>Marcar como assinatura</span>
+                    </button>
+                  </div>
                 </div>
               </div>
-
-              {/* Candidate Transactions List */}
-              <div className="flex-1 overflow-y-auto px-5 pb-4 space-y-1.5">
-                {candidateTransactions.length > 0 ? (
-                  candidateTransactions.map((tx) => {
-                    const isSelected = selectedTxIds.includes(tx.id);
-                    return (
-                      <button
-                        key={tx.id}
-                        type="button"
-                        onClick={() => toggleSelectTx(tx.id)}
-                        className={`w-full flex items-center justify-between p-3 rounded-2xl border transition-colors text-left cursor-pointer ${
-                          isSelected
-                            ? "bg-white/[0.1] border-[#ccff00]/50"
-                            : "bg-transparent border-transparent hover:bg-white/[0.04]"
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <TransactionIcon
-                            title={tx.title}
-                            categoryIcon={tx.categoryIcon || "cart"}
-                            domain={tx.domain}
-                            type="expense"
-                            size={40}
-                          />
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-white truncate">
-                              {tx.title}
-                            </p>
-                            <p className="text-xs text-zinc-400">
-                              {formatShortDate(tx.transactionDate)}
-                              {tx.accountOrCard ? ` • ${tx.accountOrCard}` : ""}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-3 shrink-0 ml-2">
-                          <span
-                            className={`text-sm font-bold text-white ${
-                              isPrivacyHidden ? "balance-blur" : ""
-                            }`}
-                          >
-                            R$ {formatCurrency(tx.amount)}
-                          </span>
-                          <span
-                            className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
-                              isSelected
-                                ? "bg-[#ccff00] border-[#ccff00] text-black"
-                                : "border-zinc-600 text-transparent"
-                            }`}
-                          >
-                            <Check className="w-3 h-3 stroke-[3]" />
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })
-                ) : (
-                  <p className="text-xs text-zinc-500 text-center py-8">
-                    Nenhuma transação encontrada para marcar como assinatura.
-                  </p>
-                )}
-              </div>
-
-              {/* Footer CTA */}
-              <div className="px-5 pt-3 pb-6 border-t border-white/[0.08] shrink-0">
-                {errorMsg && (
-                  <p className="text-xs text-rose-400 font-medium mb-2 text-center">
-                    {errorMsg}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  disabled={selectedTxIds.length === 0 || isSubmitting}
-                  onClick={handleMarkAsSubscription}
-                  className="w-full py-3.5 rounded-full liquid-glass-btn-accent disabled:opacity-40 font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>Marcar como assinatura</span>
-                </button>
-              </div>
-            </div>
-          </BottomSheetModal>
+            </Portal>
+          )}
     </OverlayScreenShell>
   );
 }

@@ -293,7 +293,7 @@ export function MonthlySpendingDetailsScreen({
       ariaLabel="Gastos do mês e histórico"
       isPrivacyHidden={isPrivacyHidden}
       onTogglePrivacy={onTogglePrivacy}
-      ambientVariant="emerald"
+      ambientVariant="none"
     >
           {/* Scrollable Content */}
           <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-10 flex flex-col gap-5">
@@ -309,11 +309,11 @@ export function MonthlySpendingDetailsScreen({
               </p>
             </div>
 
-            {/* Gráfico de Área/Linha Verde Neon com Tooltip */}
-            <div className="relative rounded-[28px] liquid-glass-card p-4 pt-12">
+            {/* Gráfico de Área/Linha Verde Neon com Tooltip (fundo transparente) */}
+            <div className="relative pt-12 pb-2">
               {focusedPoint && (
                 <div
-                  className="absolute top-3 -translate-x-1/2 px-3 py-1.5 rounded-2xl liquid-glass flex flex-col items-start pointer-events-none transition-all duration-200"
+                  className="absolute top-3 -translate-x-1/2 px-3 py-1.5 rounded-2xl bg-zinc-900 border border-white/10 flex flex-col items-start pointer-events-none transition-all duration-200"
                   style={{
                     left: `${Math.min(80, Math.max(20, (focusedPoint.x / 340) * 100))}%`,
                   }}
@@ -413,10 +413,11 @@ export function MonthlySpendingDetailsScreen({
                 setPeriod(key);
                 setActivePointIdx(null);
               }}
+              variant="solid"
             />
 
-            {/* Principais estabelecimentos */}
-            <div className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-3">
+            {/* Principais estabelecimentos (fundo transparente) */}
+            <div className="flex flex-col gap-3">
               <h3 className="text-sm font-medium text-zinc-400">
                 Principais estabelecimentos
               </h3>
@@ -426,7 +427,7 @@ export function MonthlySpendingDetailsScreen({
                   {topEstablishments.map((est) => (
                     <div
                       key={est.key}
-                      className="min-w-[132px] max-w-[144px] rounded-2xl liquid-glass-surface-subtle p-3.5 flex flex-col items-center text-center gap-2 shrink-0"
+                      className="min-w-[132px] max-w-[144px] rounded-2xl bg-[#16161a] border border-white/[0.08] p-3.5 flex flex-col items-center text-center gap-2 shrink-0"
                     >
                       <TransactionIcon
                         title={est.title}
@@ -457,8 +458,8 @@ export function MonthlySpendingDetailsScreen({
               )}
             </div>
 
-            {/* Principais gastos por categoria */}
-            <div className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-3">
+            {/* Principais gastos por categoria (fundo transparente) */}
+            <div className="flex flex-col gap-3">
               <h3 className="text-sm font-medium text-zinc-400">
                 Principais gastos por categoria
               </h3>
@@ -511,7 +512,7 @@ export function MonthlySpendingDetailsScreen({
                 onClose();
                 onOpenCategorySpending?.();
               }}
-              className="w-full py-3.5 rounded-full liquid-glass-btn text-sm font-semibold text-white cursor-pointer"
+              className="w-full py-3.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 transition-colors text-sm font-semibold text-white cursor-pointer"
             >
               Ver gastos por categoria
             </button>

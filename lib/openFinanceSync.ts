@@ -300,6 +300,41 @@ export async function syncPluggyItem({
         }
         existingCategoryByExternalId.set(tx.id, resolvedCategoryId);
 
+        const rawMeta = isCreditCard ? tx.creditCardMetadata : undefined;
+        const competenceDate =
+          rawMeta?.billForecastDate && /^\d{4}-\d{2}$/.test(rawMeta.billForecastDate)
+            ? `${rawMeta.billForecastDate}-01`
+            : null;
+        const instTotal =
+          rawMeta?.totalInstallments && rawMeta.totalInstallments >= 1
+            ? Math.floor(rawMeta.totalInstallments)
+            : 1;
+        const instNum =
+          rawMeta?.installmentNumber &&
+          rawMeta.installmentNumber >= 1 &&
+          rawMeta.installmentNumber <= instTotal
+            ? Math.floor(rawMeta.installmentNumber)
+            : 1;
+
+        const descLower = (tx.description || "").trim().toLowerCase();
+        const isBillPayment =
+          isCreditCard &&
+          tx.type === "CREDIT" &&
+          (descLower.includes("pagamento recebido") ||
+            descLower.includes("pagamento de fatura") ||
+            descLower.includes("pagamento efetuado") ||
+            descLower === "recebido");
+
+        const txTags = ["open_finance", ...(isBillPayment ? ["bill_payment"] : [])];
+
+        const todayYmd = new Date().toISOString().slice(0, 10);
+        const isPendingTx =
+          tx.status === "PENDING" ||
+          (isCreditCard &&
+            !isBillPayment &&
+            competenceDate !== null &&
+            competenceDate > `${todayYmd.slice(0, 7)}-01`);
+
         const rowData = {
           user_id: userId,
           account_id: accountIdForTx,
@@ -314,7 +349,11 @@ export async function syncPluggyItem({
             ? "pix"
             : "debit",
           transaction_date: tx.date.slice(0, 10),
-          status: "paid",
+          competence_date: competenceDate,
+          installment_number: instNum,
+          installment_total: instTotal,
+          tags: txTags,
+          status: isPendingTx ? "pending" : "paid",
           external_id: tx.id,
         };
 
@@ -347,6 +386,11 @@ export async function syncPluggyItem({
             type: item.data.type,
             payment_method: item.data.payment_method,
             transaction_date: item.data.transaction_date,
+            competence_date: item.data.competence_date,
+            installment_number: item.data.installment_number,
+            installment_total: item.data.installment_total,
+            tags: item.data.tags,
+            status: item.data.status,
           })
           .eq("user_id", userId)
           .eq("external_id", item.externalId);

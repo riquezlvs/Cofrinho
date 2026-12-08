@@ -230,11 +230,11 @@ export async function getDashboardData(): Promise<DashboardData> {
 
     const cardTxs = rawTransactions.filter((t) => {
       if (t.credit_card_id !== c.id) return false;
-      if (t.transaction_date) {
-        return doesTransactionBelongToCycle(t.transaction_date, currentCycle);
-      }
       if (t.competence_date) {
         return t.competence_date.startsWith(currentCycle.cycleKey);
+      }
+      if (t.transaction_date) {
+        return doesTransactionBelongToCycle(t.transaction_date, currentCycle);
       }
       return t.status === "paid";
     });
@@ -243,7 +243,17 @@ export async function getDashboardData(): Promise<DashboardData> {
       .filter((t) => t.type === "expense")
       .reduce((sum, t) => sum + Number(t.amount || 0), 0);
     const spentCredits = cardTxs
-      .filter((t) => t.type === "income")
+      .filter((t) => {
+        if (t.type !== "income") return false;
+        const tags = Array.isArray(t.tags) ? (t.tags as string[]) : [];
+        const descLower = (t.description || "").trim().toLowerCase();
+        const isBillPayment =
+          tags.includes("bill_payment") ||
+          descLower === "recebido" ||
+          descLower.includes("pagamento recebido") ||
+          descLower.includes("pagamento de fatura");
+        return !isBillPayment;
+      })
       .reduce((sum, t) => sum + Number(t.amount || 0), 0);
     const spent = Math.max(0, Number((spentExpenses - spentCredits).toFixed(2)));
 
@@ -328,12 +338,41 @@ export async function getDashboardData(): Promise<DashboardData> {
     if (tx.amount > 2000) continue;
     const amt = Number(tx.amount || 0);
     totalMonthExpenses += amt;
+
     if (tx.category_id) {
       const cat = rawCategories.find((c) => c.id === tx.category_id);
-      const targetId = (cat && cat.parent_id && catSums[cat.parent_id]) ? cat.parent_id : tx.category_id;
+      const targetId =
+        cat && cat.parent_id && catSums[cat.parent_id]
+          ? cat.parent_id
+          : tx.category_id;
+
       if (catSums[targetId]) {
         catSums[targetId].amount += amt;
+      } else if (cat) {
+        catSums[cat.id] = {
+          name: cat.name,
+          color: cat.color || "#ccff00",
+          amount: amt,
+        };
+      } else {
+        if (!catSums["uncategorized"]) {
+          catSums["uncategorized"] = {
+            name: "Outros",
+            color: "#71717a",
+            amount: 0,
+          };
+        }
+        catSums["uncategorized"].amount += amt;
       }
+    } else {
+      if (!catSums["uncategorized"]) {
+        catSums["uncategorized"] = {
+          name: "Outros",
+          color: "#71717a",
+          amount: 0,
+        };
+      }
+      catSums["uncategorized"].amount += amt;
     }
   }
 
