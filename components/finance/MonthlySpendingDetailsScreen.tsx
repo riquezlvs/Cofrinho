@@ -63,7 +63,7 @@ export function MonthlySpendingDetailsScreen({
   onTogglePrivacy,
   onOpenCategorySpending,
 }: MonthlySpendingDetailsScreenProps) {
-  const [period, setPeriod] = useState<PeriodKey>("1a");
+  const [period, setPeriod] = useState<PeriodKey>("1m");
   const [activePointIdx, setActivePointIdx] = useState<number | null>(null);
 
   const {
