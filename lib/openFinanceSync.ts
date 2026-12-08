@@ -130,7 +130,7 @@ export async function syncPluggyItem({
   } else {
     const { error } = await supabase
       .from("open_finance_connections")
-      .upsert(connectionPayload, { onConflict: "item_id_hash" });
+      .insert(connectionPayload);
     connError = error;
   }
 
@@ -236,40 +236,63 @@ export async function syncPluggyItem({
 
       creditCardIdForTx = upsertedCardId;
     } else {
-      const { data: upsertedAccount, error: accError } = await supabase
+      const { data: existingAcc } = await supabase
         .from("accounts")
-        .upsert(
-          {
+        .select("id")
+        .eq("user_id", userId)
+        .eq("external_id", acc.id)
+        .maybeSingle();
+
+      if (existingAcc?.id) {
+        const { error: accError } = await supabase
+          .from("accounts")
+          .update({
+            name: safeAccName,
+            balance: acc.balance,
+          })
+          .eq("id", existingAcc.id)
+          .eq("user_id", userId);
+
+        if (accError) {
+          throw new Error(`Erro ao atualizar conta ${safeAccName}: ${accError.message}`);
+        }
+        accountIdForTx = existingAcc.id;
+      } else {
+        const { data: insertedAccount, error: accError } = await supabase
+          .from("accounts")
+          .insert({
             user_id: userId,
             name: safeAccName,
             balance: acc.balance,
             external_id: acc.id,
-          },
-          { onConflict: "user_id,external_id" }
-        )
-        .select("id")
-        .single();
+          })
+          .select("id")
+          .single();
 
-      if (accError) {
-        throw new Error(`Erro ao salvar conta ${safeAccName}: ${accError.message}`);
+        if (accError) {
+          throw new Error(`Erro ao salvar conta ${safeAccName}: ${accError.message}`);
+        }
+        accountIdForTx = insertedAccount?.id ?? null;
       }
-
-      accountIdForTx = upsertedAccount?.id ?? null;
     }
 
     const txs = await fetchPluggyTransactions(acc.id);
     if (txs.length > 0 && (accountIdForTx || creditCardIdForTx)) {
-      const rows = txs.map((tx) => {
+      const rowsToInsert: Array<Record<string, unknown>> = [];
+      const rowsToUpdate: Array<{ externalId: string; data: Record<string, unknown> }> = [];
+
+      for (const tx of txs) {
         const rawDescription =
           cleanMerchantName(tx.description) || tx.description || "Lançamento";
         const cleanedDescription =
           sanitizeText(rawDescription, 250) || "Lançamento";
+        const alreadyExists = existingCategoryByExternalId.has(tx.id);
         const existingCategoryId = existingCategoryByExternalId.get(tx.id) ?? null;
         const resolvedCategoryId =
           existingCategoryId ??
           inferCategoryId(tx.description, userCategories, historicalTxs);
 
-        if (!existingCategoryByExternalId.has(tx.id) && resolvedCategoryId) {
+        if (!alreadyExists && resolvedCategoryId) {
           historicalTxs.push({
             description: cleanedDescription,
             category_id: resolvedCategoryId,
@@ -277,7 +300,7 @@ export async function syncPluggyItem({
         }
         existingCategoryByExternalId.set(tx.id, resolvedCategoryId);
 
-        return {
+        const rowData = {
           user_id: userId,
           account_id: accountIdForTx,
           credit_card_id: creditCardIdForTx,
@@ -294,17 +317,46 @@ export async function syncPluggyItem({
           status: "paid",
           external_id: tx.id,
         };
-      });
 
-      const { error: txError } = await supabase
-        .from("transactions")
-        .upsert(rows, { onConflict: "user_id,external_id" });
-
-      if (txError) {
-        throw new Error(`Erro ao salvar transações: ${txError.message}`);
+        if (alreadyExists) {
+          rowsToUpdate.push({ externalId: tx.id, data: rowData });
+        } else {
+          rowsToInsert.push(rowData);
+        }
       }
 
-      syncedTransactions += rows.length;
+      if (rowsToInsert.length > 0) {
+        const { error: txError } = await supabase
+          .from("transactions")
+          .insert(rowsToInsert);
+
+        if (txError) {
+          throw new Error(`Erro ao salvar transações: ${txError.message}`);
+        }
+      }
+
+      for (const item of rowsToUpdate) {
+        const { error: updErr } = await supabase
+          .from("transactions")
+          .update({
+            account_id: item.data.account_id,
+            credit_card_id: item.data.credit_card_id,
+            description: item.data.description,
+            category_id: item.data.category_id,
+            amount: item.data.amount,
+            type: item.data.type,
+            payment_method: item.data.payment_method,
+            transaction_date: item.data.transaction_date,
+          })
+          .eq("user_id", userId)
+          .eq("external_id", item.externalId);
+
+        if (updErr) {
+          throw new Error(`Erro ao atualizar transação: ${updErr.message}`);
+        }
+      }
+
+      syncedTransactions += rowsToInsert.length + rowsToUpdate.length;
     }
   }
 

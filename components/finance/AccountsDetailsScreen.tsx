@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Clock, X, Loader2 } from "lucide-react";
+import { Clock, Landmark, X, Loader2 } from "lucide-react";
 import { AccountSummary, Transaction } from "@/types/finance";
 import { AccountLogo, formatAccountCurrency } from "@/components/finance/AccountsOverviewCard";
 import { TransactionIcon } from "@/components/finance/TransactionIcon";
@@ -340,17 +340,23 @@ export function AccountsDetailsScreen({
                     Adicionar conta
                   </h1>
                 </div>
-                <AccountLogo
-                  name={name.trim() || "Conta"}
-                  logoType={
-                    accountType === "vr" || accountType === "va"
-                      ? "vr"
-                      : accountType === "cash"
-                      ? "cofrinho"
-                      : undefined
-                  }
-                  size={46}
-                />
+                {name.trim() || accountType === "vr" || accountType === "va" || accountType === "cash" ? (
+                  <AccountLogo
+                    name={name.trim() || "Carteira"}
+                    logoType={
+                      accountType === "vr" || accountType === "va"
+                        ? "vr"
+                        : accountType === "cash"
+                        ? "cofrinho"
+                        : undefined
+                    }
+                    size={46}
+                  />
+                ) : (
+                  <div className="w-[46px] h-[46px] rounded-full bg-[#141416] border border-white/10 flex items-center justify-center shrink-0 shadow-md">
+                    <Landmark className="w-5 h-5 text-[#ccff00]" />
+                  </div>
+                )}
               </section>
 
               {/* Open Finance automático */}
