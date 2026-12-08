@@ -1,12 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
-import { Plus, X, Loader2 } from "lucide-react";
+import { Clock, X, Loader2 } from "lucide-react";
 import { AccountSummary, Transaction } from "@/types/finance";
 import { AccountLogo, formatAccountCurrency } from "@/components/finance/AccountsOverviewCard";
 import { TransactionIcon } from "@/components/finance/TransactionIcon";
 import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
-import { BottomSheetModal } from "@/components/ui/BottomSheetModal";
 import { addAccountAction, deleteAccountAction } from "@/app/actions/accounts";
 import { ConnectBankButton } from "@/components/finance/ConnectBankButton";
 
@@ -105,12 +104,12 @@ export function AccountsDetailsScreen({
       ariaLabel="Detalhes de saldos em contas"
       isPrivacyHidden={isPrivacyHidden}
       onTogglePrivacy={onTogglePrivacy}
-      ambientVariant="aurora"
+      ambientVariant="neutral"
     >
           {/* Conteúdo rolável */}
-          <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-10 flex flex-col gap-5">
+          <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-10 flex flex-col gap-6">
             {/* Cabeçalho de Saldo */}
-            <section className="pt-1 flex flex-col gap-3">
+            <section className="pt-2 flex flex-col gap-3">
               <div className="flex flex-col gap-1">
                 <span className="text-sm font-normal text-zinc-400">
                   {accounts.length === 0
@@ -120,7 +119,7 @@ export function AccountsDetailsScreen({
                       }`}
                 </span>
                 <h1
-                  className={`text-[36px] leading-tight font-extrabold tracking-tight text-white ${
+                  className={`text-[38px] leading-tight font-black tracking-tight text-white ${
                     isPrivacyHidden ? "balance-blur" : ""
                   }`}
                 >
@@ -129,7 +128,7 @@ export function AccountsDetailsScreen({
               </div>
 
               {/* Barra horizontal de proporção */}
-              <div className="w-full h-2 rounded-full bg-white/[0.1] overflow-hidden flex gap-0.5">
+              <div className="w-full h-2 rounded-full bg-[#27272a] overflow-hidden flex gap-0.5">
                 {hasPositiveBalances &&
                   accounts
                     .filter((a) => a.amount > 0 && a.percentage > 0)
@@ -152,13 +151,13 @@ export function AccountsDetailsScreen({
               </div>
             </section>
 
-            {/* Lista de Contas */}
-            <section className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-1">
+            {/* Lista de Contas (direta sobre o fundo, fiel à referência) */}
+            <section className="flex flex-col gap-1">
               {accounts.length > 0 ? (
                 accounts.map((acc) => (
                   <div
                     key={acc.id}
-                    className="flex items-center justify-between py-2.5 px-2 rounded-2xl hover:bg-white/[0.04] transition-colors"
+                    className="group flex items-center justify-between py-2.5 px-1 rounded-2xl hover:bg-white/[0.03] transition-colors"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <AccountLogo
@@ -176,9 +175,9 @@ export function AccountsDetailsScreen({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
                       <span
-                        className={`text-[15px] font-semibold text-white ${
+                        className={`text-[15px] font-semibold text-white tabular-nums ${
                           isPrivacyHidden ? "balance-blur" : ""
                         }`}
                       >
@@ -202,19 +201,19 @@ export function AccountsDetailsScreen({
                             setDeletingAccountId(null);
                           }
                         }}
-                        className="p-1.5 rounded-full text-zinc-400 hover:text-red-400 hover:bg-white/[0.08] transition-colors disabled:opacity-50 cursor-pointer"
+                        className="p-1.5 rounded-full text-zinc-500 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-red-400 hover:bg-white/[0.08] transition-all disabled:opacity-50 cursor-pointer"
                       >
                         {deletingAccountId === acc.id ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin opacity-100" />
                         ) : (
-                          <X className="w-4 h-4" />
+                          <X className="w-3.5 h-3.5" />
                         )}
                       </button>
                     </div>
                   </div>
                 ))
               ) : (
-                <div className="py-6 text-center text-sm text-zinc-500">
+                <div className="py-4 text-center text-sm text-zinc-500">
                   Nenhuma conta conectada ainda.
                 </div>
               )}
@@ -224,183 +223,230 @@ export function AccountsDetailsScreen({
             <button
               type="button"
               onClick={() => setIsAddModalOpen(true)}
-              className="w-full py-3.5 rounded-full liquid-glass-btn text-sm font-semibold text-white cursor-pointer"
+              className="w-full py-3.5 rounded-full bg-[#1a1a1d] hover:bg-[#232328] border border-white/[0.06] text-sm font-semibold text-white transition-colors cursor-pointer"
             >
               Adicionar conta
             </button>
 
-            {/* Open Finance */}
-            <ConnectBankButton />
-
             {/* Seção Últimos lançamentos */}
-            <section className="rounded-[28px] liquid-glass-card p-4 flex flex-col gap-3">
+            <section className="flex flex-col gap-3 pt-2">
               <h2 className="text-sm font-medium text-zinc-400">
                 Últimos lançamentos
               </h2>
 
               {displayedTransactions.length > 0 ? (
-                <div className="flex flex-col gap-1">
-                  {displayedTransactions.map((tx) => {
-                    const isExpense = tx.type === "expense";
-                    const formattedSubtitle = [
-                      tx.formattedDate,
-                      tx.categoryName,
-                    ]
-                      .filter(Boolean)
-                      .join(" • ");
+                <div className="rounded-[24px] bg-[#141416] border border-white/[0.06] p-3 flex flex-col gap-2">
+                  <div className="flex flex-col gap-1">
+                    {displayedTransactions.map((tx) => {
+                      const isExpense = tx.type === "expense";
+                      const formattedSubtitle = [
+                        tx.formattedDate,
+                        tx.categoryName,
+                      ]
+                        .filter(Boolean)
+                        .join(" • ");
 
-                    return (
-                      <div
-                        key={tx.id}
-                        onClick={() => onSelectTransaction?.(tx.id)}
-                        role={onSelectTransaction ? "button" : undefined}
-                        tabIndex={onSelectTransaction ? 0 : undefined}
-                        onKeyDown={(e) => {
-                          if (onSelectTransaction && (e.key === "Enter" || e.key === " ")) {
-                            e.preventDefault();
-                            onSelectTransaction(tx.id);
-                          }
-                        }}
-                        className={`flex items-center justify-between py-2.5 px-2 -mx-2 rounded-2xl gap-3 transition-colors ${
-                          onSelectTransaction
-                            ? "hover:bg-white/[0.05] cursor-pointer active:scale-[0.99]"
-                            : ""
-                        }`}
-                      >
-                        <div className="flex items-center gap-3.5 min-w-0">
-                          <TransactionIcon
-                            title={tx.title}
-                            categoryIcon={tx.categoryIcon}
-                            domain={tx.domain}
-                            type={tx.type}
-                            size={42}
-                          />
-                          <div className="flex flex-col min-w-0">
-                            <span className="text-[15px] font-bold text-white truncate">
-                              {tx.title}
-                            </span>
-                            <span className="text-xs text-zinc-400 truncate">
-                              {formattedSubtitle || tx.description}
-                            </span>
-                          </div>
-                        </div>
-
-                        <span
-                          className={`text-[15px] font-semibold shrink-0 ${
-                            isExpense ? "text-rose-500" : "text-emerald-400"
-                          } ${isPrivacyHidden ? "balance-blur" : ""}`}
+                      return (
+                        <div
+                          key={tx.id}
+                          onClick={() => onSelectTransaction?.(tx.id)}
+                          role={onSelectTransaction ? "button" : undefined}
+                          tabIndex={onSelectTransaction ? 0 : undefined}
+                          onKeyDown={(e) => {
+                            if (onSelectTransaction && (e.key === "Enter" || e.key === " ")) {
+                              e.preventDefault();
+                              onSelectTransaction(tx.id);
+                            }
+                          }}
+                          className={`flex items-center justify-between py-2.5 px-2 rounded-2xl gap-3 transition-colors ${
+                            onSelectTransaction
+                              ? "hover:bg-white/[0.05] cursor-pointer active:scale-[0.99]"
+                              : ""
+                          }`}
                         >
-                          {isExpense
-                            ? `-${formatAccountCurrency(Math.abs(tx.amount))}`
-                            : formatAccountCurrency(Math.abs(tx.amount))}
-                        </span>
-                      </div>
-                    );
-                  })}
+                          <div className="flex items-center gap-3.5 min-w-0">
+                            <TransactionIcon
+                              title={tx.title}
+                              categoryIcon={tx.categoryIcon}
+                              domain={tx.domain}
+                              type={tx.type}
+                              size={42}
+                            />
+                            <div className="flex flex-col min-w-0">
+                              <span className="text-[15px] font-bold text-white truncate">
+                                {tx.title}
+                              </span>
+                              <span className="text-xs text-zinc-400 truncate">
+                                {formattedSubtitle || tx.description}
+                              </span>
+                            </div>
+                          </div>
+
+                          <span
+                            className={`text-[15px] font-semibold shrink-0 tabular-nums ${
+                              isExpense ? "text-rose-500" : "text-emerald-400"
+                            } ${isPrivacyHidden ? "balance-blur" : ""}`}
+                          >
+                            {isExpense
+                              ? `-${formatAccountCurrency(Math.abs(tx.amount))}`
+                              : formatAccountCurrency(Math.abs(tx.amount))}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Botão Ver lançamentos */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onViewAllTransactions();
+                    }}
+                    className="w-full mt-1 py-3 rounded-full bg-[#1a1a1d] hover:bg-[#232328] border border-white/[0.06] text-sm font-semibold text-white transition-colors cursor-pointer"
+                  >
+                    Ver lançamentos
+                  </button>
                 </div>
               ) : (
-                <div className="py-4 text-center text-sm text-zinc-500">
-                  Nenhum lançamento encontrado.
+                <div className="rounded-2xl bg-[#141416] border border-white/[0.05] px-4 py-3.5 flex items-center gap-3 text-zinc-400">
+                  <Clock className="w-4 h-4 text-zinc-500 shrink-0" />
+                  <span className="text-sm font-normal">Não há lançamentos</span>
                 </div>
               )}
-
-              {/* Botão Ver lançamentos */}
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onViewAllTransactions();
-                }}
-                className="w-full mt-1 py-3.5 rounded-full liquid-glass-btn text-sm font-semibold text-white cursor-pointer"
-              >
-                Ver lançamentos
-              </button>
             </section>
           </div>
 
-          {/* Modal para Adicionar Conta */}
-          <BottomSheetModal
+          {/* Nova Tela para Adicionar Conta (mesmo layout limpo) */}
+          <OverlayScreenShell
             isOpen={isAddModalOpen}
-            onClose={() => setIsAddModalOpen(false)}
+            onClose={() => {
+              setIsAddModalOpen(false);
+              setErrorMsg(null);
+            }}
             ariaLabel="Adicionar conta"
-            headerLeft={
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Plus className="w-4 h-4 text-[#ccff00]" />
-                Adicionar conta
-              </h3>
-            }
+            isPrivacyHidden={isPrivacyHidden}
+            onTogglePrivacy={onTogglePrivacy}
+            ambientVariant="neutral"
           >
-            <form onSubmit={handleCreateAccount} className="flex flex-col gap-4">
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-zinc-400">
-                  Nome da conta ou banco
-                </label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Ex: Nubank, Santander, Carteira"
-                  className="w-full rounded-2xl liquid-glass-input px-4 py-3 text-sm text-white placeholder:text-zinc-500"
-                  autoFocus
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-zinc-400">
-                  Tipo de conta
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  {ACCOUNT_TYPES.map((t) => (
-                    <button
-                      key={t.value}
-                      type="button"
-                      onClick={() => setAccountType(t.value)}
-                      className={`px-3.5 py-2 rounded-full text-xs font-medium transition-all cursor-pointer ${
-                        accountType === t.value
-                          ? "liquid-glass-pill active"
-                          : "liquid-glass-pill text-zinc-300 hover:text-white"
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
+            <div className="flex-1 overflow-y-auto px-4 sm:px-5 pb-10 flex flex-col gap-6">
+              {/* Cabeçalho */}
+              <section className="pt-2 flex items-center justify-between gap-3">
+                <div className="flex flex-col gap-1 min-w-0">
+                  <span className="text-sm font-normal text-zinc-400">
+                    Contas e bancos
+                  </span>
+                  <h1 className="text-[30px] leading-tight font-black tracking-tight text-white">
+                    Adicionar conta
+                  </h1>
                 </div>
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-zinc-400">
-                  Saldo atual (R$)
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={balanceInput}
-                  onChange={(e) => setBalanceInput(e.target.value)}
-                  placeholder="0,00"
-                  className="w-full rounded-2xl liquid-glass-input px-4 py-3 text-sm text-white placeholder:text-zinc-500"
+                <AccountLogo
+                  name={name.trim() || "Conta"}
+                  logoType={
+                    accountType === "vr" || accountType === "va"
+                      ? "vr"
+                      : accountType === "cash"
+                      ? "cofrinho"
+                      : undefined
+                  }
+                  size={46}
                 />
+              </section>
+
+              {/* Open Finance automático */}
+              <section className="rounded-[24px] bg-[#141416] border border-white/[0.06] p-4 flex flex-col gap-3">
+                <div className="flex flex-col gap-0.5">
+                  <h2 className="text-sm font-bold text-white">
+                    Conexão automática (Open Finance)
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Sincronize saldos e lançamentos do seu banco com segurança.
+                  </p>
+                </div>
+                <ConnectBankButton onConnected={() => setIsAddModalOpen(false)} />
+              </section>
+
+              <div className="flex items-center gap-3">
+                <div className="h-px flex-1 bg-white/[0.08]" />
+                <span className="text-[11px] font-medium text-zinc-500">
+                  ou cadastre manualmente
+                </span>
+                <div className="h-px flex-1 bg-white/[0.08]" />
               </div>
 
-              {errorMsg && (
-                <p className="text-xs text-rose-400 font-medium">{errorMsg}</p>
-              )}
+              {/* Formulário Manual */}
+              <form onSubmit={handleCreateAccount} className="flex flex-col gap-5">
+                <div className="flex flex-col gap-2">
+                  <label className="text-xs font-medium text-zinc-400">
+                    Nome da conta ou banco
+                  </label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Ex: Nubank, Santander, Carteira"
+                    className="w-full rounded-2xl bg-[#141416] border border-white/[0.08] focus:border-[#ccff00]/60 focus:outline-none px-4 py-3.5 text-sm text-white placeholder:text-zinc-500 transition-colors"
+                    autoFocus
+                  />
+                </div>
 
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="w-full mt-1 py-3.5 rounded-full liquid-glass-btn-accent text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Salvando...
-                  </>
-                ) : (
-                  "Salvar conta"
+                <div className="flex flex-col gap-2">
+                  <label className="text-xs font-medium text-zinc-400">
+                    Tipo de conta
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {ACCOUNT_TYPES.map((t) => (
+                      <button
+                        key={t.value}
+                        type="button"
+                        onClick={() => setAccountType(t.value)}
+                        className={`px-4 py-2 rounded-full text-xs font-semibold transition-all cursor-pointer border ${
+                          accountType === t.value
+                            ? "bg-white text-black border-white"
+                            : "bg-[#1a1a1d] text-zinc-300 border-white/[0.06] hover:text-white"
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <label className="text-xs font-medium text-zinc-400">
+                    Saldo atual (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={balanceInput}
+                    onChange={(e) => setBalanceInput(e.target.value)}
+                    placeholder="0,00"
+                    className="w-full rounded-2xl bg-[#141416] border border-white/[0.08] focus:border-[#ccff00]/60 focus:outline-none px-4 py-3.5 text-sm text-white placeholder:text-zinc-500 transition-colors"
+                  />
+                </div>
+
+                {errorMsg && (
+                  <p className="text-xs text-rose-400 font-medium">{errorMsg}</p>
                 )}
-              </button>
-            </form>
-          </BottomSheetModal>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full mt-1 py-3.5 rounded-full liquid-glass-btn-accent text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Salvando...
+                    </>
+                  ) : (
+                    "Salvar conta"
+                  )}
+                </button>
+              </form>
+            </div>
+          </OverlayScreenShell>
     </OverlayScreenShell>
   );
 }

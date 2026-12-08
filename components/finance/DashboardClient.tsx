@@ -51,6 +51,7 @@ export interface DashboardClientProps {
   onSelectTransaction?: (txId: string) => void;
   onOpenGoals?: () => void;
   onOpenProfile?: () => void;
+  userAvatarUrl?: string | null;
 }
 
 export function DashboardClient({
@@ -68,6 +69,7 @@ export function DashboardClient({
   onSelectTransaction,
   onOpenGoals,
   onOpenProfile,
+  userAvatarUrl: externalAvatarUrl,
 }: DashboardClientProps) {
   const router = useRouter();
   const [internalPrivacy, setInternalPrivacy] = useState(false);
@@ -309,6 +311,11 @@ export function DashboardClient({
       {/* Header Fixo: Com gradiente sombreado permanente e nome animado ao rolar */}
       <TopHeader
         userName={userName}
+        userAvatarUrl={
+          externalAvatarUrl !== undefined
+            ? externalAvatarUrl
+            : initialData.userAvatarUrl
+        }
         showNameInHeader={isGreetingScrolledOut}
         isPrivacyHidden={isPrivacyHidden}
         onTogglePrivacy={handleTogglePrivacy}

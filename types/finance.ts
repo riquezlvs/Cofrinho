@@ -196,6 +196,7 @@ export interface FixedIncomeRule {
 
 export interface ExtratoData {
   userName: string;
+  userAvatarUrl?: string | null;
   transactions: ExtratoTransaction[];
   categories?: ExtratoCategory[];
   accounts?: ExtratoAccount[];
@@ -205,6 +206,7 @@ export interface ExtratoData {
 
 export interface DashboardData {
   userName: string;
+  userAvatarUrl?: string | null;
   totalAccountsBalance: number;
   accounts: AccountSummary[];
   totalInvoices: number;

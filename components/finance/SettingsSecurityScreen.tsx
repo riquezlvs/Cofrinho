@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Bell,
   Building2,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -31,6 +32,7 @@ import { createClient as createBrowserSupabase } from "@/lib/supabase/client";
 
 export interface SettingsSecurityScreenProps {
   onClose?: () => void;
+  onAvatarUpdated?: (avatarUrl: string | null) => void;
 }
 
 type SettingsTab = "conta" | "alertas" | "mfa" | "auditoria";
@@ -91,6 +93,7 @@ interface SecurityOverviewResponse {
     id: string;
     email: string | null;
     name: string;
+    avatarUrl?: string | null;
   };
   aal: string | null;
   settings: SecuritySettingsDto;
@@ -167,11 +170,44 @@ function formatDateTimePtBr(iso?: string | null): string {
   }
 }
 
+async function resizeImageFileToDataUrl(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Não foi possível ler a imagem."));
+      el.src = objectUrl;
+    });
+
+    const targetSize = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = targetSize;
+    canvas.height = targetSize;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Canvas indisponível neste navegador.");
+    }
+
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const sx = Math.max(0, (img.naturalWidth - side) / 2);
+    const sy = Math.max(0, (img.naturalHeight - side) / 2);
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, targetSize, targetSize);
+
+    return canvas.toDataURL("image/jpeg", 0.85);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export function SettingsSecurityScreen({
   onClose,
+  onAvatarUpdated,
 }: SettingsSecurityScreenProps) {
   const router = useRouter();
+  const avatarInputRef = useRef<HTMLInputElement>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>("conta");
+  const [avatarSaving, setAvatarSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [overview, setOverview] = useState<SecurityOverviewResponse | null>(null);
   const [connections, setConnections] = useState<OpenFinanceConnectionDto[]>([]);
@@ -335,6 +371,113 @@ export function SettingsSecurityScreen({
       active = false;
     };
   }, [applyOverview]);
+
+  const handleAvatarSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setFeedback({
+        type: "error",
+        message: "Escolha uma imagem PNG, JPEG ou WEBP.",
+      });
+      return;
+    }
+
+    if (file.size > 8 * 1024 * 1024) {
+      setFeedback({
+        type: "error",
+        message: "A imagem deve ter no máximo 8 MB.",
+      });
+      return;
+    }
+
+    setFeedback(null);
+    setAvatarSaving(true);
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file);
+      const res = await fetch("/api/security/avatar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ avatarDataUrl: dataUrl }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        avatarUrl?: string | null;
+        error?: string;
+      };
+
+      if (!res.ok || !data.success) {
+        setFeedback({
+          type: "error",
+          message: data.error || "Não foi possível atualizar a foto.",
+        });
+        return;
+      }
+
+      const nextUrl = data.avatarUrl ?? null;
+      setOverview((prev) =>
+        prev ? { ...prev, user: { ...prev.user, avatarUrl: nextUrl } } : prev
+      );
+      onAvatarUpdated?.(nextUrl);
+      setFeedback({
+        type: "success",
+        message: "Foto de perfil atualizada!",
+      });
+      router.refresh();
+    } catch {
+      setFeedback({
+        type: "error",
+        message: "Não foi possível processar a imagem selecionada.",
+      });
+    } finally {
+      setAvatarSaving(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setFeedback(null);
+    setAvatarSaving(true);
+    try {
+      const res = await fetch("/api/security/avatar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ avatarDataUrl: null }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        error?: string;
+      };
+
+      if (!res.ok || !data.success) {
+        setFeedback({
+          type: "error",
+          message: data.error || "Não foi possível remover a foto.",
+        });
+        return;
+      }
+
+      setOverview((prev) =>
+        prev ? { ...prev, user: { ...prev.user, avatarUrl: null } } : prev
+      );
+      onAvatarUpdated?.(null);
+      setFeedback({
+        type: "success",
+        message: "Foto removida. Ícone padrão restaurado.",
+      });
+      router.refresh();
+    } catch {
+      setFeedback({
+        type: "error",
+        message: "Erro ao remover a foto de perfil.",
+      });
+    } finally {
+      setAvatarSaving(false);
+    }
+  };
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -897,10 +1040,53 @@ export function SettingsSecurityScreen({
             <div className="flex flex-col gap-4">
               {/* Perfil + Badges */}
               <div className="liquid-glass-card rounded-[24px] p-4 flex items-center gap-3.5">
-                <div className="w-14 h-14 rounded-full p-0.5 liquid-glass shrink-0">
-                  <div className="w-full h-full rounded-full bg-gradient-to-tr from-indigo-900 via-purple-700 to-pink-500 flex items-center justify-center text-2xl font-black select-none">
-                    🐺
-                  </div>
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    disabled={avatarSaving}
+                    onClick={() => avatarInputRef.current?.click()}
+                    aria-label="Trocar foto de perfil"
+                    className="w-16 h-16 rounded-full p-0.5 liquid-glass relative group overflow-hidden cursor-pointer disabled:opacity-60"
+                  >
+                    {overview.user.avatarUrl ? (
+                      <img
+                        src={overview.user.avatarUrl}
+                        alt={overview.user.name}
+                        className="w-full h-full rounded-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full rounded-full bg-gradient-to-tr from-indigo-900 via-purple-700 to-pink-500 flex items-center justify-center text-2xl font-black select-none">
+                        🐺
+                      </div>
+                    )}
+                    <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-full">
+                      {avatarSaving ? (
+                        <Loader2 className="w-4 h-4 text-white animate-spin" />
+                      ) : (
+                        <Camera className="w-4 h-4 text-white" />
+                      )}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={avatarSaving}
+                    onClick={() => avatarInputRef.current?.click()}
+                    aria-label="Selecionar nova foto"
+                    className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#ccff00] text-black flex items-center justify-center border-2 border-black shadow-md cursor-pointer disabled:opacity-60"
+                  >
+                    {avatarSaving ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Camera className="w-3 h-3" />
+                    )}
+                  </button>
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => void handleAvatarSelected(e)}
+                    className="hidden"
+                  />
                 </div>
                 <div className="min-w-0 flex-1">
                   <h3 className="text-sm font-bold text-white truncate">
@@ -910,6 +1096,25 @@ export function SettingsSecurityScreen({
                     {overview.user.email || "Sem e-mail"}
                   </p>
                   <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                    <button
+                      type="button"
+                      disabled={avatarSaving}
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white/10 hover:bg-white/15 text-white border border-white/15 cursor-pointer disabled:opacity-50"
+                    >
+                      <Camera className="w-3 h-3 text-[#ccff00]" />
+                      Trocar foto
+                    </button>
+                    {overview.user.avatarUrl && (
+                      <button
+                        type="button"
+                        disabled={avatarSaving}
+                        onClick={() => void handleRemoveAvatar()}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 cursor-pointer disabled:opacity-50"
+                      >
+                        Remover foto
+                      </button>
+                    )}
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                       <ShieldCheck className="w-3 h-3" />
                       Proteção RLS Ativa

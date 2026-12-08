@@ -56,6 +56,21 @@ function getUserDisplayName(user: {
   return user.email?.split("@")[0] || "Usuário";
 }
 
+function getUserAvatarUrl(user: {
+  user_metadata?: Record<string, unknown>;
+}): string | null {
+  const raw = user.user_metadata?.avatar_url;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (
+    /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed) ||
+    trimmed.startsWith("https://")
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
 async function reportInjectionAttempt(
   userId: string | null,
   userEmail: string | null | undefined,
@@ -91,6 +106,7 @@ export async function getDashboardData(): Promise<DashboardData> {
   const { supabase, user } = await requireAuth();
   const userId = user.id;
   const userName = getUserDisplayName(user);
+  const userAvatarUrl = getUserAvatarUrl(user);
 
   // 2. Buscar Contas, Cartões, Categorias e Transações em paralelo no Supabase
   const [accountsRes, cardsRes, categoriesRes, transactionsRes] = await Promise.all([
@@ -615,6 +631,7 @@ export async function getDashboardData(): Promise<DashboardData> {
 
   return {
     userName,
+    userAvatarUrl,
     totalAccountsBalance,
     accounts,
     totalInvoices,
@@ -648,6 +665,7 @@ export async function getExtratoData(): Promise<ExtratoData> {
   const { supabase, user } = await requireAuth();
   const userId = user.id;
   const userName = getUserDisplayName(user);
+  const userAvatarUrl = getUserAvatarUrl(user);
 
   const [txRes, catRes, accRes, cardsRes, peopleRes, splitsRes] = await Promise.all([
     supabase
@@ -1026,6 +1044,7 @@ export async function getExtratoData(): Promise<ExtratoData> {
 
   return {
     userName,
+    userAvatarUrl,
     transactions,
     categories,
     accounts,

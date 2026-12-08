@@ -7,6 +7,7 @@ export type SegmentType = "contas" | "cartoes" | "cartao" | "investimentos";
 
 export interface TopHeaderProps {
   userName?: string;
+  userAvatarUrl?: string | null;
   showNameInHeader?: boolean;
   isPrivacyHidden: boolean;
   onTogglePrivacy: () => void;
@@ -17,6 +18,7 @@ export interface TopHeaderProps {
 
 export function TopHeader({
   userName = "João",
+  userAvatarUrl,
   showNameInHeader = false,
   isPrivacyHidden,
   onTogglePrivacy,
@@ -24,6 +26,8 @@ export function TopHeader({
   alertsCount = 0,
   onOpenAlerts,
 }: TopHeaderProps) {
+  const [failedAvatarUrl, setFailedAvatarUrl] = React.useState<string | null>(null);
+  const avatarLoadError = Boolean(userAvatarUrl && failedAvatarUrl === userAvatarUrl);
   return (
     <header
       className="sticky top-0 z-30 w-full px-4 sm:px-5 pt-3 pb-4 transition-all duration-300 select-none"
@@ -61,9 +65,18 @@ export function TopHeader({
           >
             <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full p-0.5 liquid-glass flex items-center justify-center overflow-hidden shadow-lg transition-transform active:scale-95">
               {/* Visual avatar */}
-              <div className="w-full h-full rounded-full bg-gradient-to-tr from-indigo-900 via-purple-700 to-pink-500 flex items-center justify-center text-lg font-black text-white shadow-inner select-none">
-                🐺
-              </div>
+              {userAvatarUrl && !avatarLoadError ? (
+                <img
+                  src={userAvatarUrl}
+                  alt={userName}
+                  onError={() => setFailedAvatarUrl(userAvatarUrl ?? null)}
+                  className="w-full h-full rounded-full object-cover select-none"
+                />
+              ) : (
+                <div className="w-full h-full rounded-full bg-gradient-to-tr from-indigo-900 via-purple-700 to-pink-500 flex items-center justify-center text-lg font-black text-white shadow-inner select-none">
+                  🐺
+                </div>
+              )}
             </div>
             {/* Online status indicator */}
             <div className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-emerald-400 rounded-full border-2 border-black shadow-xs" />

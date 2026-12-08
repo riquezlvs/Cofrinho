@@ -58,11 +58,21 @@ export async function GET() {
       user.email?.split("@")[0] ||
       "Usuário";
 
+    const avatarUrl =
+      typeof user.user_metadata?.avatar_url === "string" &&
+      (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(
+        user.user_metadata.avatar_url.trim()
+      ) ||
+        user.user_metadata.avatar_url.trim().startsWith("https://"))
+        ? user.user_metadata.avatar_url.trim()
+        : null;
+
     return NextResponse.json({
       user: {
         id: user.id,
         email: user.email ?? null,
         name: userName,
+        avatarUrl,
       },
       aal,
       settings,

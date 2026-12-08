@@ -33,6 +33,9 @@ export function CofrinhoAppShell({
   const [initialChatPrompt, setInitialChatPrompt] = useState<string | undefined>(undefined);
   const [isGoalsOpen, setIsGoalsOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [customAvatarUrl, setCustomAvatarUrl] = useState<string | null | undefined>(
+    initialDashboardData.userAvatarUrl
+  );
   const [goals, setGoals] = useState<Goal[]>([]);
   const [goalsVersion, setGoalsVersion] = useState(0);
   const [txDetailRequest, setTxDetailRequest] = useState<{
@@ -245,6 +248,7 @@ export function CofrinhoAppShell({
             onOpenMascot={() => openAiChat()}
             onOpenGoals={() => setIsGoalsOpen(true)}
             onOpenProfile={() => setIsSettingsOpen(true)}
+            userAvatarUrl={customAvatarUrl}
           />
         </div>
 
@@ -343,7 +347,10 @@ export function CofrinhoAppShell({
         onClose={() => setIsSettingsOpen(false)}
         ariaLabel="Configurações e Segurança"
       >
-        <SettingsSecurityScreen onClose={() => setIsSettingsOpen(false)} />
+        <SettingsSecurityScreen
+          onClose={() => setIsSettingsOpen(false)}
+          onAvatarUpdated={(nextUrl) => setCustomAvatarUrl(nextUrl)}
+        />
       </BottomSheetModal>
     </main>
   );

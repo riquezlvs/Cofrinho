@@ -961,15 +961,7 @@ export function ExtratoClient({
   }, [selectedCategoryNames]);
 
   // Lista de pessoas para rateio (splits)
-  const [people, setPeople] = useState<Person[]>(
-    initialData.people && initialData.people.length > 0
-      ? initialData.people
-      : [
-          { id: "p-1", name: "Mariana", pixKey: "mariana@pix.com" },
-          { id: "p-2", name: "Carlos", phone: "(11) 98765-4321" },
-          { id: "p-3", name: "Lucas", pixKey: "lucas@email.com" },
-        ]
-  );
+  const [people, setPeople] = useState<Person[]>(initialData.people || []);
 
   // Form de nova transação (conforme campos da tela anexada e requisitos do DB)
   const [newType, setNewType] = useState<"expense" | "income">("expense");
