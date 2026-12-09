@@ -90,6 +90,7 @@ export interface ExtratoClientProps {
   onOpenMascot?: () => void;
   onOverlayChange?: (isOpen: boolean) => void;
   externalTxOpenRequest?: { txId: string; nonce: number } | null;
+  externalFilterRequest?: { cardId?: string; period?: "invoice"; nonce: number } | null;
 }
 
 type FilterType = "all" | "income" | "expense" | "payment";
@@ -648,6 +649,7 @@ export function ExtratoClient({
   onOpenMascot,
   onOverlayChange,
   externalTxOpenRequest,
+  externalFilterRequest,
 }: ExtratoClientProps) {
   const router = useRouter();
 
@@ -857,13 +859,42 @@ export function ExtratoClient({
   }, [isAnyOverlayOpen, onOverlayChange]);
 
   // Filtros avançados adaptados às imagens do anexo
-  const [periodFilter, setPeriodFilter] = useState<PeriodFilter>("currentMonth");
+  const [periodFilter, setPeriodFilter] = useState<PeriodFilter>(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("period") === "invoice" || params.get("cardId")) {
+        return "invoice";
+      }
+    }
+    return "currentMonth";
+  });
   const [invoiceOffset, setInvoiceOffset] = useState<number>(0);
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
   const [selectedBankIds, setSelectedBankIds] = useState<string[]>([]);
-  const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
+  const [selectedCardIds, setSelectedCardIds] = useState<string[]>(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const cardId = params.get("cardId");
+      if (cardId) return [cardId];
+    }
+    return [];
+  });
   const [selectedCategoryNames, setSelectedCategoryNames] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!externalFilterRequest?.cardId) return;
+    const targetCardId = externalFilterRequest.cardId;
+    queueMicrotask(() => {
+      setSelectedCardIds([targetCardId]);
+      setSelectedBankIds([]);
+      setSelectedCategoryNames([]);
+      setSearchQuery("");
+      setActiveFilter("all");
+      setPeriodFilter("invoice");
+      setInvoiceOffset(0);
+    });
+  }, [externalFilterRequest]);
   const [isCategoryPickerForFilter, setIsCategoryPickerForFilter] = useState(false);
   const [sortOrder, setSortOrder] = useState<SortOrder>("recent");
   const [showHidden, setShowHidden] = useState(false);

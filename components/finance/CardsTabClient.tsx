@@ -2,7 +2,6 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { CreditCardSummary } from "@/types/finance";
-import { getGoogleFaviconUrl, detectBrand } from "@/lib/brands";
 import {
   CreditCard as CreditCardIcon,
   Plus,
@@ -16,12 +15,22 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Palette,
+  Banknote,
+  Calendar,
+  CalendarClock,
+  User,
 } from "lucide-react";
 import {
   addCreditCardAction,
   updateCreditCardAction,
   deleteCreditCardAction,
 } from "@/app/actions/cards";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import { BankLogoBadge, CreditCardVisual } from "@/components/finance/CreditCardVisual";
 
 interface CardsTabClientProps {
   cards: CreditCardSummary[];
@@ -59,56 +68,6 @@ const COLOR_PALETTE = [
   "#ccff00", // Neon Lime
 ];
 
-function BankCardFavicon({ cardName, size = 32 }: { cardName: string; size?: number }) {
-  const [imgError, setImgError] = useState(false);
-  const n = (cardName || "").toLowerCase();
-
-  const getDomain = (): string | null => {
-    if (n.includes("santander")) return "santander.com.br";
-    if (n.includes("nubank") || n.includes("roxinho") || n.includes("nu")) return "nubank.com.br";
-    if (n.includes("itau") || n.includes("itaú")) return "itau.com.br";
-    if (n.includes("inter")) return "inter.co";
-    if (n.includes("bradesco")) return "bradesco.com.br";
-    if (n.includes("c6")) return "c6bank.com.br";
-    if (n.includes("caixa")) return "caixa.gov.br";
-    if (n.includes("bb") || n.includes("brasil")) return "bb.com.br";
-    if (n.includes("xp")) return "xpi.com.br";
-    if (n.includes("btg")) return "btgpactual.com";
-
-    const detected = detectBrand(cardName);
-    return detected?.domain || null;
-  };
-
-  const domain = getDomain();
-
-  if (domain && !imgError) {
-    const faviconUrl = getGoogleFaviconUrl(domain, 64);
-    return (
-      <div
-        className="rounded-full bg-[#1b1c22]/90 border border-white/20 flex items-center justify-center overflow-hidden shrink-0 shadow-md backdrop-blur-md"
-        style={{ width: size, height: size }}
-        title={cardName}
-      >
-        <img
-          src={faviconUrl}
-          alt={cardName}
-          className="w-full h-full object-cover rounded-full"
-          onError={() => setImgError(true)}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div
-      style={{ width: size, height: size }}
-      className="rounded-full bg-gradient-to-tr from-lime-400 to-emerald-500 flex items-center justify-center text-black text-xs font-black shrink-0 shadow-md border border-white/20"
-    >
-      {(cardName || "C")[0].toUpperCase()}
-    </div>
-  );
-}
-
 export function CardsTabClient({
   cards: initialCards,
   userName,
@@ -131,8 +90,11 @@ export function CardsTabClient({
   const [formLimit, setFormLimit] = useState("");
   const [formClosingDay, setFormClosingDay] = useState("24");
   const [formDueDay, setFormDueDay] = useState("1");
-  const [formColor, setFormColor] = useState("#820ad1");
+  const [formColor, setFormColor] = useState("#ec0000");
   const [formIsDefault, setFormIsDefault] = useState(false);
+  const [activeFormField, setActiveFormField] = useState<
+    "name" | "color" | "limit" | "dueDay" | "closingDay" | "owner" | null
+  >(null);
 
   // Travar o scroll da página de fundo quando qualquer modal de cartão estiver aberto e suportar voltar/ESC
   useEffect(() => {
@@ -225,24 +187,32 @@ export function CardsTabClient({
   const openAddModal = () => {
     setEditingCard(null);
     setFormName("");
-    setFormLimit("5000,00");
-    setFormClosingDay("24");
-    setFormDueDay("1");
-    setFormColor("#820ad1");
+    setFormLimit("");
+    setFormClosingDay("");
+    setFormDueDay("");
+    setFormColor("#ec0000");
     setFormIsDefault(cards.length === 0);
     setFormError("");
+    setActiveFormField(null);
     setIsModalOpen(true);
   };
 
   const openEditModal = (card: CreditCardSummary) => {
     setEditingCard(card);
     setFormName(card.cardName);
-    setFormLimit(card.limit ? card.limit.toFixed(2).replace(".", ",") : "0,00");
+    setFormLimit(
+      card.limit
+        ? Number.isInteger(card.limit)
+          ? card.limit.toLocaleString("pt-BR")
+          : card.limit.toFixed(2).replace(".", ",")
+        : "0"
+    );
     setFormClosingDay(String(card.closingDay || 24));
     setFormDueDay(String(card.dueDay || 1));
-    setFormColor(card.color || "#820ad1");
+    setFormColor(card.color || "#ec0000");
     setFormIsDefault(Boolean(card.isDefault));
     setFormError("");
+    setActiveFormField(null);
     setIsModalOpen(true);
   };
 
@@ -398,136 +368,146 @@ export function CardsTabClient({
 
   return (
     <div className="w-full flex flex-col gap-6" data-purpose="cards-management-view">
-      {/* 1. TOP OVERVIEW CARD COM EFEITO LIQUID GLASS & BOTÃO ARREDONDADO */}
-      <div className="w-full rounded-[32px] liquid-glass p-5 sm:p-6 relative overflow-hidden border border-white/[0.14] shadow-2xl">
-        <div className="absolute -top-14 -right-14 w-48 h-48 bg-gradient-to-br from-lime-400/25 via-purple-600/15 to-transparent rounded-full blur-3xl pointer-events-none" />
+      {/* 1. TOP OVERVIEW CARD (SHADCN + LIQUID GLASS) */}
+      <Card className="w-full rounded-[32px] liquid-glass p-5 sm:p-6 relative overflow-hidden">
+        <div className="absolute -top-14 -right-14 w-48 h-48 bg-gradient-to-br from-lime-400/20 via-purple-600/10 to-transparent rounded-full blur-3xl pointer-events-none" />
 
-        <div className="flex items-center justify-between pb-4 border-b border-white/[0.08]">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-full liquid-glass flex items-center justify-center text-lime-400 shadow-md border border-white/20">
-              <CreditCardIcon className="w-5 h-5 stroke-[2.2]" />
+        <CardContent className="p-0 relative z-10 flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-3 pb-4 border-b border-white/[0.08]">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-full liquid-glass flex items-center justify-center text-lime-400 shadow-md border border-white/20 shrink-0">
+                <CreditCardIcon className="w-5 h-5 stroke-[2.2]" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-base font-extrabold text-white tracking-tight">
+                    Meus Cartões
+                  </h2>
+                  <Badge className="bg-white/10 text-lime-300 border-lime-400/30 font-bold">
+                    {cards.length} {cards.length === 1 ? "cartão" : "cartões"}
+                  </Badge>
+                </div>
+                <p className="text-[11px] text-zinc-400 truncate">
+                  Gerencie limites, faturas e vencimentos
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-base font-extrabold text-white tracking-tight flex items-center gap-2">
-                Meus Cartões
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white/10 text-lime-300 border border-lime-400/30">
-                  {cards.length} {cards.length === 1 ? "cartão" : "cartões"}
-                </span>
-              </h2>
-              <p className="text-[11px] text-zinc-400">Arraste para alternar entre os cartões</p>
+
+            <Button
+              type="button"
+              size="sm"
+              onClick={openAddModal}
+              className="liquid-glass-btn-accent rounded-full px-4 py-2.5 h-auto font-extrabold text-xs"
+            >
+              <Plus className="w-4 h-4 stroke-[2.6]" />
+              <span>Novo Cartão</span>
+            </Button>
+          </div>
+
+          {/* Métricas Combinadas em Bento Grid */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-0.5 p-3.5 rounded-2xl liquid-glass-surface-subtle">
+              <span className="text-[11px] font-semibold text-zinc-400">Total em Faturas</span>
+              <span
+                className={`text-lg sm:text-xl font-black tracking-tight text-white ${
+                  isPrivacyHidden ? "balance-blur" : ""
+                }`}
+              >
+                R$ {formatCurrency(totalSpent)}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-0.5 p-3.5 rounded-2xl liquid-glass-surface-subtle">
+              <span className="text-[11px] font-semibold text-zinc-400">Disponível Total</span>
+              <span
+                className={`text-lg sm:text-xl font-black tracking-tight text-lime-400 ${
+                  isPrivacyHidden ? "balance-blur" : ""
+                }`}
+              >
+                R$ {formatCurrency(totalAvailable)}
+              </span>
             </div>
           </div>
 
-          {/* Botão Arredondado com Efeito Liquid Glass Neon */}
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-full liquid-glass-btn-accent font-extrabold text-xs active:scale-95 transition-all shadow-lg cursor-pointer shrink-0"
-          >
-            <Plus className="w-4 h-4 stroke-[2.8]" />
-            <span>Novo Cartão</span>
-          </button>
-        </div>
-
-        {/* Métricas Combinadas */}
-        <div className="pt-4 grid grid-cols-2 gap-3.5">
-          <div className="flex flex-col gap-0.5 p-3 rounded-2xl liquid-glass border border-white/[0.06]">
-            <span className="text-[11px] font-semibold text-zinc-400">Total em Faturas</span>
-            <span
-              className={`text-xl font-black tracking-tight text-white ${
-                isPrivacyHidden ? "balance-blur" : ""
-              }`}
-            >
-              R$ {formatCurrency(totalSpent)}
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-0.5 p-3 rounded-2xl liquid-glass border border-white/[0.06]">
-            <span className="text-[11px] font-semibold text-zinc-400">Disponível Total</span>
-            <span
-              className={`text-xl font-black tracking-tight text-lime-400 ${
-                isPrivacyHidden ? "balance-blur" : ""
-              }`}
-            >
-              R$ {formatCurrency(totalAvailable)}
-            </span>
-          </div>
-        </div>
-
-        {/* Barra de Progresso Global */}
-        <div className="mt-3 pt-3 border-t border-white/[0.06] flex flex-col gap-1.5">
-          <div className="flex items-center justify-between text-[11px] text-zinc-400 font-medium">
-            <span>Limite Combinado Contratado</span>
-            <span className={isPrivacyHidden ? "balance-blur" : ""}>
-              R$ {formatCurrency(totalLimit)} ({globalPercentage}% consumido)
-            </span>
-          </div>
-          <div className="w-full h-2.5 bg-white/[0.08] rounded-full overflow-hidden flex p-0.5 border border-white/5">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${
+          {/* Barra de Progresso Global */}
+          <div className="pt-1 flex flex-col gap-1.5">
+            <div className="flex items-center justify-between text-[11px] text-zinc-400 font-medium">
+              <span>Limite combinado</span>
+              <span className={isPrivacyHidden ? "balance-blur" : ""}>
+                R$ {formatCurrency(totalLimit)} ({globalPercentage}% usado)
+              </span>
+            </div>
+            <Progress
+              value={globalPercentage}
+              className="h-2 bg-white/[0.08]"
+              indicatorClassName={
                 globalPercentage >= 80
-                  ? "bg-gradient-to-r from-amber-500 to-rose-500 shadow-[0_0_12px_rgba(244,63,94,0.5)]"
+                  ? "bg-gradient-to-r from-amber-500 to-rose-500"
                   : globalPercentage >= 50
-                  ? "bg-gradient-to-r from-lime-400 to-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.5)]"
-                  : "bg-gradient-to-r from-emerald-400 to-lime-400 shadow-[0_0_12px_rgba(204,255,0,0.4)]"
-              }`}
-              style={{ width: `${globalPercentage}%` }}
+                  ? "bg-gradient-to-r from-lime-400 to-amber-400"
+                  : "bg-gradient-to-r from-emerald-400 to-lime-400"
+              }
             />
           </div>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
 
-      {/* 2. CARROSSEL DE CARTÕES (HEIGHT AUMENTADO & NAVEGAÇÃO SUAVE) */}
+      {/* 2. CARROSSEL DE CARTÕES (SHADCN) */}
       {cards.length === 0 ? (
-        <div className="w-full rounded-[32px] liquid-glass p-8 text-center flex flex-col items-center justify-center gap-4 border border-dashed border-white/20">
-          <div className="w-16 h-16 rounded-full liquid-glass flex items-center justify-center text-zinc-400 border border-white/10">
-            <CreditCardIcon className="w-8 h-8 stroke-[1.8]" />
-          </div>
-          <div className="space-y-1">
-            <h3 className="text-base font-bold text-white">Nenhum cartão cadastrado</h3>
-            <p className="text-xs text-zinc-400 max-w-[280px] mx-auto">
-              Cadastre seu cartão para acompanhar limites, faturas e controle de compras em tempo real.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="flex items-center gap-2 px-6 py-3 rounded-full liquid-glass-btn-accent font-extrabold text-xs active:scale-95 transition-transform cursor-pointer shadow-xl"
-          >
-            <Plus className="w-4 h-4 stroke-[2.8]" />
-            <span>Cadastrar meu primeiro cartão</span>
-          </button>
-        </div>
+        <Card className="w-full rounded-[32px] liquid-glass p-8 text-center border-dashed border-white/20">
+          <CardContent className="p-0 flex flex-col items-center justify-center gap-4">
+            <div className="w-14 h-14 rounded-full liquid-glass flex items-center justify-center text-zinc-300 border border-white/15">
+              <CreditCardIcon className="w-7 h-7 stroke-[1.8]" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-base font-bold text-white">Nenhum cartão cadastrado</h3>
+              <p className="text-xs text-zinc-400 max-w-[280px] mx-auto">
+                Cadastre seu cartão para acompanhar limites, faturas e controle de compras em tempo real.
+              </p>
+            </div>
+            <Button
+              type="button"
+              onClick={openAddModal}
+              className="liquid-glass-btn-accent rounded-full px-6 py-3 h-auto font-extrabold text-xs"
+            >
+              <Plus className="w-4 h-4 stroke-[2.6]" />
+              <span>Cadastrar meu primeiro cartão</span>
+            </Button>
+          </CardContent>
+        </Card>
       ) : (
         <div className="flex flex-col gap-4">
-          {/* Header do Carrossel com Indicador e Controles Arredondados */}
+          {/* Header do Carrossel */}
           <div className="flex items-center justify-between px-1">
             <span className="text-xs font-bold text-zinc-300 flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-lime-400 animate-pulse" />
+              <span className="w-2 h-2 rounded-full bg-lime-400" />
               Cartão {safeActiveSlide + 1} de {cards.length}
             </span>
 
-            {/* Controles de Navegação Arredondados com Efeito Liquid Glass */}
             <div className="flex items-center gap-2">
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="icon"
                 onClick={handlePrev}
                 disabled={activeSlide === 0}
                 aria-label="Cartão anterior"
-                className="w-9 h-9 rounded-full liquid-glass-btn flex items-center justify-center text-white disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                className="liquid-glass-btn text-white"
               >
-                <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
-              </button>
+                <ChevronLeft className="w-4 h-4" />
+              </Button>
 
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="icon"
                 onClick={handleNext}
                 disabled={activeSlide === cards.length - 1}
                 aria-label="Próximo cartão"
-                className="w-9 h-9 rounded-full liquid-glass-btn flex items-center justify-center text-white disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                className="liquid-glass-btn text-white"
               >
-                <ChevronRight className="w-4 h-4 stroke-[2.5]" />
-              </button>
+                <ChevronRight className="w-4 h-4" />
+              </Button>
             </div>
           </div>
 
@@ -535,502 +515,722 @@ export function CardsTabClient({
           <div
             ref={carouselRef}
             onScroll={handleScroll}
-            className="w-full flex gap-4 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-2 pt-1 px-1 scroll-smooth"
+            className="w-full flex gap-3 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1 pt-0.5 scroll-smooth"
             style={{ scrollSnapType: "x mandatory" }}
           >
             {cards.map((card, idx) => {
-              const cardColor = card.color || "#820ad1";
+              const cardColor = card.color || "#ec0000";
               const isSelected = idx === safeActiveSlide;
               const due = card.dueDay || 1;
               const closing = card.closingDay || 24;
+              const cardLimitText = Number.isInteger(card.limit)
+                ? `R$ ${card.limit.toLocaleString("pt-BR")}`
+                : `R$ ${formatCurrency(card.limit)}`;
 
               return (
                 <div
                   key={card.id || `card-slide-${idx}`}
                   onClick={() => goToSlide(idx)}
-                  className={`snap-center shrink-0 w-[92%] sm:w-[94%] transition-all duration-300 cursor-pointer ${
-                    isSelected ? "scale-[1.01] opacity-100" : "scale-[0.97] opacity-75 hover:opacity-90"
+                  className={`snap-center shrink-0 w-full transition-all duration-300 cursor-pointer ${
+                    isSelected ? "opacity-100" : "opacity-65 hover:opacity-90"
                   }`}
                 >
-                  {/* VISUAL PHYSICAL CREDIT CARD - HEIGHT SIGNIFICATIVAMENTE AUMENTADO (225px+) */}
-                  <div
-                    className="relative w-full rounded-[28px] p-6 overflow-hidden flex flex-col justify-between min-h-[225px] sm:min-h-[235px] shadow-2xl border border-white/25 select-none transition-all duration-300"
-                    style={{
-                      background: `linear-gradient(135deg, ${cardColor} 0%, #111217 65%, #050608 100%)`,
-                    }}
-                  >
-                    {/* Efeito Sheen Luminoso & Textura de Vidro Metálico */}
-                    <div className="absolute inset-0 bg-gradient-to-tr from-white/[0.15] via-transparent to-black/50 pointer-events-none" />
-                    <div className="absolute -top-16 -right-16 w-44 h-44 bg-white/[0.12] rounded-full blur-2xl pointer-events-none" />
-                    <div className="absolute -bottom-16 -left-16 w-44 h-44 bg-white/[0.06] rounded-full blur-2xl pointer-events-none" />
-
-                    {/* Topo do Cartão: Banco + Favicon Original + Badge de Padrão */}
-                    <div className="relative z-10 flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <BankCardFavicon cardName={card.cardName} size={36} />
-                        <div className="flex flex-col">
-                          <span className="text-base font-black text-white tracking-wide drop-shadow-md">
-                            {card.cardName}
-                          </span>
-                          <span className="text-[11px] text-white/70 font-semibold uppercase tracking-wider">
-                            Cartão Platinum & Crédito
-                          </span>
-                        </div>
-                      </div>
-
-                      {card.isDefault && (
-                        <span className="flex items-center gap-1.5 px-3 py-1 rounded-full liquid-glass text-[11px] font-extrabold text-white border border-white/30 shadow-md">
-                          <Star className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
-                          PADRÃO
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Meio: Chip EMV Metálico Realista + Símbolo Contactless NFC + Número Relevo */}
-                    <div className="relative z-10 my-4 flex items-center gap-4">
-                      {/* Chip Metálico */}
-                      <div className="w-12 h-9 rounded-lg bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 p-0.5 shadow-md flex items-center justify-center border border-amber-300/40">
-                        <div className="w-full h-full border border-amber-900/50 rounded-[4px] grid grid-cols-2 gap-0.5 p-1 bg-amber-400/20">
-                          <div className="border-r border-b border-amber-950/40" />
-                          <div className="border-b border-amber-950/40" />
-                          <div className="border-r border-amber-950/40" />
-                          <div />
-                        </div>
-                      </div>
-
-                      {/* Símbolo de Aproximação (Contactless/NFC) */}
-                      <svg
-                        className="w-6 h-6 text-white/85 drop-shadow-xs"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.3"
-                      >
-                        <path d="M8.5 16.5a5 5 0 0 1 0-7" strokeLinecap="round" />
-                        <path d="M12 19a8.5 8.5 0 0 1 0-12" strokeLinecap="round" />
-                        <path d="M15.5 21.5a12 12 0 0 1 0-17" strokeLinecap="round" />
-                      </svg>
-
-                      {/* Número Relevo Estilizado */}
-                      <span className="ml-auto text-sm sm:text-base font-mono tracking-widest text-white/90 font-bold drop-shadow-sm">
-                        •••• •••• •••• {card.id ? card.id.slice(0, 4).toUpperCase() : "4028"}
-                      </span>
-                    </div>
-
-                    {/* Rodapé do Cartão: Titular + Vencimento + Fechamento */}
-                    <div className="relative z-10 flex items-end justify-between pt-2 border-t border-white/10 text-xs font-semibold text-white/90">
-                      <div>
-                        <span className="text-[10px] block text-white/60 uppercase tracking-widest font-bold">
-                          Titular do Cartão
-                        </span>
-                        <span className="font-extrabold tracking-wider uppercase drop-shadow-sm">
-                          {userName}
-                        </span>
-                      </div>
-
-                      <div className="text-right">
-                        <span className="text-[10px] block text-white/60 uppercase tracking-widest font-bold">
-                          Fecha {String(closing).padStart(2, "0")} • Vence {String(due).padStart(2, "0")}
-                        </span>
-                        <span className="font-mono font-bold tracking-wider text-sm drop-shadow-sm">
-                          DIA {String(due).padStart(2, "0")} / MÊS
-                        </span>
-                      </div>
-                    </div>
-                  </div>
+                  <CreditCardVisual
+                    name={card.cardName}
+                    limitText={cardLimitText}
+                    closingDay={closing}
+                    dueDay={due}
+                    color={cardColor}
+                    lastDigits={card.id?.slice(-4)}
+                    isDefault={Boolean(card.isDefault)}
+                    isPrivacyHidden={isPrivacyHidden}
+                    className="rounded-[24px]"
+                  />
                 </div>
               );
             })}
           </div>
 
-          {/* Dots Indicadores de Paginação do Carrossel */}
+          {/* Indicador de paginação */}
           {cards.length > 1 && (
-            <div className="flex items-center justify-center gap-2 pt-1 pb-2">
+            <div className="flex items-center justify-center gap-1.5 py-0.5">
               {cards.map((_, dotIdx) => (
                 <button
                   key={`dot-${dotIdx}`}
                   type="button"
                   onClick={() => goToSlide(dotIdx)}
                   aria-label={`Ir para cartão ${dotIdx + 1}`}
-                  className={`rounded-full transition-all duration-300 cursor-pointer ${
+                  className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
                     dotIdx === safeActiveSlide
-                      ? "w-8 h-2.5 bg-lime-400 shadow-[0_0_12px_rgba(204,255,0,0.6)]"
-                      : "w-2.5 h-2.5 bg-white/25 hover:bg-white/50"
+                      ? "w-7 bg-lime-400 shadow-[0_0_10px_rgba(204,255,0,0.5)]"
+                      : "w-2 bg-white/25 hover:bg-white/50"
                   }`}
                 />
               ))}
             </div>
           )}
 
-          {/* 3. DETALHAMENTO DO CARTÃO ATIVO SELECIONADO NO CARROSSEL */}
+          {/* 3. DETALHAMENTO DO CARTÃO ATIVO (SHADCN + LIQUID GLASS BENTO) */}
           {activeCard && (
-            <div className="w-full rounded-[32px] liquid-glass p-5 sm:p-6 flex flex-col gap-4 border border-white/[0.14] shadow-2xl">
-              <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-                <div className="flex items-center gap-2.5">
-                  <BankCardFavicon cardName={activeCard.cardName} size={28} />
-                  <div>
-                    <h3 className="text-base font-extrabold text-white">
-                      {activeCard.cardName}
-                    </h3>
-                    <p className="text-[11px] text-zinc-400">
-                      {activeCard.isDefault ? "Cartão Padrão de Compras" : "Cartão Adicional"}
-                    </p>
+            <Card className="w-full rounded-[32px] liquid-glass p-5 sm:p-6">
+              <CardContent className="p-0 flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <BankLogoBadge
+                      name={activeCard.cardName}
+                      color={activeCard.color}
+                    />
+                    <div className="min-w-0">
+                      <h3 className="text-base font-extrabold text-white truncate">
+                        {activeCard.cardName}
+                      </h3>
+                      <p className="text-[11px] text-zinc-400">
+                        {activeCard.isDefault ? "Cartão padrão de compras" : "Cartão adicional"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <Badge className="liquid-glass text-lime-400 border-lime-400/30 font-bold shrink-0">
+                    <Clock className="w-3 h-3" />
+                    <span>Fecha em {activeCard.closingDays} dias</span>
+                  </Badge>
+                </div>
+
+                {/* Bento Fatura Atual vs Limite Disponível */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-2xl liquid-glass-surface-subtle flex flex-col gap-0.5">
+                    <span className="text-[11px] font-semibold text-zinc-400">Fatura Atual</span>
+                    <span
+                      className={`text-lg sm:text-xl font-black tracking-tight text-white ${
+                        isPrivacyHidden ? "balance-blur" : ""
+                      }`}
+                    >
+                      R$ {formatCurrency(activeCard.spent)}
+                    </span>
+                    <span className="text-[10px] text-zinc-400">
+                      {activeCard.percentage}% do limite usado
+                    </span>
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl liquid-glass-surface-subtle flex flex-col gap-0.5">
+                    <span className="text-[11px] font-semibold text-zinc-400">
+                      Limite Disponível
+                    </span>
+                    <span
+                      className={`text-lg sm:text-xl font-black tracking-tight text-lime-400 ${
+                        isPrivacyHidden ? "balance-blur" : ""
+                      }`}
+                    >
+                      R$ {formatCurrency(Math.max(0, activeCard.limit - activeCard.spent))}
+                    </span>
+                    <span className="text-[10px] text-zinc-400">
+                      Total: R$ {formatCurrency(activeCard.limit)}
+                    </span>
                   </div>
                 </div>
 
-                {/* Badge de Fechamento */}
-                <div className="px-3 py-1 rounded-full liquid-glass text-xs font-bold text-lime-400 border border-lime-400/30 flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>Fecha em {activeCard.closingDays} dias</span>
-                </div>
-              </div>
-
-              {/* Fatura Atual vs Limite Disponível */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-3.5 rounded-2xl liquid-glass border border-white/[0.06] flex flex-col gap-0.5">
-                  <span className="text-[11px] font-semibold text-zinc-400">Fatura Atual</span>
-                  <span
-                    className={`text-xl font-black tracking-tight text-white ${
-                      isPrivacyHidden ? "balance-blur" : ""
-                    }`}
-                  >
-                    R$ {formatCurrency(activeCard.spent)}
-                  </span>
-                  <span className="text-[10px] text-zinc-400 mt-0.5">
-                    {activeCard.percentage}% do limite utilizado
-                  </span>
-                </div>
-
-                <div className="p-3.5 rounded-2xl liquid-glass border border-white/[0.06] flex flex-col gap-0.5">
-                  <span className="text-[11px] font-semibold text-zinc-400">Limite Disponível</span>
-                  <span
-                    className={`text-xl font-black tracking-tight text-lime-400 ${
-                      isPrivacyHidden ? "balance-blur" : ""
-                    }`}
-                  >
-                    R$ {formatCurrency(Math.max(0, activeCard.limit - activeCard.spent))}
-                  </span>
-                  <span className="text-[10px] text-zinc-400 mt-0.5">
-                    Limite total: R$ {formatCurrency(activeCard.limit)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Barra de Consumo Individual */}
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between text-[11px] text-zinc-400 font-medium">
-                  <span>Utilização deste cartão</span>
-                  <span className="font-bold text-zinc-300">
-                    R$ {formatCurrency(activeCard.spent)} / R$ {formatCurrency(activeCard.limit)}
-                  </span>
-                </div>
-                <div className="w-full h-2 bg-white/[0.08] rounded-full overflow-hidden flex">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
+                {/* Barra de Consumo */}
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400 font-medium">
+                    <span>Utilização deste cartão</span>
+                    <span className="font-bold text-zinc-300">
+                      R$ {formatCurrency(activeCard.spent)} / R$ {formatCurrency(activeCard.limit)}
+                    </span>
+                  </div>
+                  <Progress
+                    value={activeCard.percentage}
+                    className="h-2 bg-white/[0.08]"
+                    indicatorClassName={
                       activeCard.percentage >= 80
                         ? "bg-gradient-to-r from-amber-500 to-rose-500"
                         : activeCard.percentage >= 50
                         ? "bg-gradient-to-r from-lime-400 to-amber-400"
                         : "bg-gradient-to-r from-emerald-400 to-lime-400"
-                    }`}
-                    style={{ width: `${Math.min(100, activeCard.percentage)}%` }}
+                    }
                   />
                 </div>
-              </div>
 
-              {/* Datas Críticas (Fechamento, Vencimento e Melhor Compra) */}
-              <div className="p-3.5 rounded-2xl liquid-glass border border-white/[0.08] grid grid-cols-3 gap-2 text-center">
-                <div className="flex flex-col items-center justify-center border-r border-white/10 pr-2">
-                  <span className="text-[10px] text-zinc-400 font-semibold">Fechamento</span>
-                  <span className="text-sm font-extrabold text-white mt-0.5">
-                    Dia {activeCard.closingDay || 24}
-                  </span>
-                  <span className="text-[9px] text-lime-400 font-medium mt-0.5">
-                    {activeCard.closingDays} dias
-                  </span>
+                {/* Datas Críticas */}
+                <div className="p-3.5 rounded-2xl liquid-glass-surface-subtle grid grid-cols-3 gap-2 text-center">
+                  <div className="flex flex-col items-center justify-center border-r border-white/10 pr-2">
+                    <span className="text-[10px] text-zinc-400 font-semibold">Fechamento</span>
+                    <span className="text-sm font-extrabold text-white mt-0.5">
+                      Dia {activeCard.closingDay || 24}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col items-center justify-center border-r border-white/10 px-2">
+                    <span className="text-[10px] text-zinc-400 font-semibold">Vencimento</span>
+                    <span className="text-sm font-extrabold text-white mt-0.5">
+                      Dia {activeCard.dueDay || 1}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col items-center justify-center pl-2">
+                    <span className="text-[10px] text-zinc-400 font-semibold">Melhor Compra</span>
+                    <span className="text-sm font-extrabold text-amber-300 mt-0.5">
+                      Dia{" "}
+                      {(activeCard.closingDay || 24) === 31
+                        ? 1
+                        : (activeCard.closingDay || 24) + 1}
+                    </span>
+                  </div>
                 </div>
 
-                <div className="flex flex-col items-center justify-center border-r border-white/10 px-2">
-                  <span className="text-[10px] text-zinc-400 font-semibold">Vencimento</span>
-                  <span className="text-sm font-extrabold text-white mt-0.5">
-                    Dia {activeCard.dueDay || 1}
-                  </span>
-                  <span className="text-[9px] text-zinc-400 font-medium mt-0.5">Pagar fatura</span>
-                </div>
+                {/* Ações */}
+                <div className="pt-3 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                  {(!activeCard.isDefault || (onOpenExtratoWithCard && activeCard.id)) && (
+                    <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
+                      {!activeCard.isDefault && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => handleSetDefault(activeCard)}
+                          className="liquid-glass-btn text-xs font-bold text-zinc-200 flex-1 sm:flex-initial"
+                          title="Definir como cartão padrão para lançamentos rápidos"
+                        >
+                          <Star className="w-3.5 h-3.5 text-amber-300" />
+                          <span>Tornar padrão</span>
+                        </Button>
+                      )}
 
-                <div className="flex flex-col items-center justify-center pl-2">
-                  <span className="text-[10px] text-zinc-400 font-semibold">Melhor Compra</span>
-                  <span className="text-sm font-extrabold text-amber-300 mt-0.5">
-                    Dia {(activeCard.closingDay || 24) === 31 ? 1 : (activeCard.closingDay || 24) + 1}
-                  </span>
-                  <span className="text-[9px] text-zinc-400 font-medium mt-0.5">Mais prazo</span>
-                </div>
-              </div>
-
-              {/* BOTÕES DE AÇÃO TOTALMENTE ARREDONDADOS COM EFEITO LIQUID GLASS */}
-              <div className="pt-3 border-t border-white/[0.08] flex items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2">
-                  {!activeCard.isDefault && (
-                    <button
-                      type="button"
-                      onClick={() => handleSetDefault(activeCard)}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-full liquid-glass-btn text-xs font-bold text-zinc-200 hover:text-white cursor-pointer"
-                      title="Definir como cartão padrão para lançamentos rápidos"
-                    >
-                      <Star className="w-3.5 h-3.5 text-amber-300" />
-                      <span>Tornar padrão</span>
-                    </button>
+                      {onOpenExtratoWithCard && activeCard.id && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => onOpenExtratoWithCard(activeCard.id!)}
+                          className="liquid-glass-btn text-xs font-bold text-zinc-200 flex-1 sm:flex-initial"
+                        >
+                          <span>Ver compras</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
+                    </div>
                   )}
 
-                  {onOpenExtratoWithCard && activeCard.id && (
-                    <button
+                  <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+                    <Button
                       type="button"
-                      onClick={() => onOpenExtratoWithCard(activeCard.id!)}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-full liquid-glass-btn text-xs font-bold text-zinc-300 hover:text-white cursor-pointer"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => openEditModal(activeCard)}
+                      className="liquid-glass-btn text-white flex-1 sm:flex-initial sm:w-9 sm:px-0"
+                      title="Editar informações do cartão"
+                      aria-label="Editar cartão"
                     >
-                      <span>Ver compras</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
+                      <Pencil className="w-4 h-4" />
+                      <span className="sm:hidden text-xs font-bold">Editar</span>
+                    </Button>
 
-                <div className="flex items-center gap-2 ml-auto">
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(activeCard)}
-                    className="w-10 h-10 rounded-full liquid-glass-btn flex items-center justify-center text-white cursor-pointer"
-                    title="Editar informações do cartão"
-                  >
-                    <Pencil className="w-4 h-4" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setCardToDelete(activeCard)}
-                    className="w-10 h-10 rounded-full liquid-glass-btn-danger flex items-center justify-center cursor-pointer"
-                    title="Excluir este cartão"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => setCardToDelete(activeCard)}
+                      className="liquid-glass-btn-danger flex-1 sm:flex-initial sm:w-9 sm:px-0"
+                      title="Excluir este cartão"
+                      aria-label="Excluir cartão"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span className="sm:hidden text-xs font-bold">Excluir</span>
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            </div>
+              </CardContent>
+            </Card>
           )}
         </div>
       )}
 
-      {/* MODAL DE ADICIONAR OU EDITAR CARTÃO COM BOTÕES ARREDONDADOS & LIQUID GLASS */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="w-full max-w-md liquid-glass-sheet rounded-[32px] p-6 shadow-2xl flex flex-col gap-4 max-h-[92vh] overflow-y-auto no-scrollbar relative">
-            {/* Fechar Arredondado */}
-            <button
-              type="button"
-              onClick={() => setIsModalOpen(false)}
-              className="absolute top-5 right-5 w-9 h-9 rounded-full liquid-glass-btn flex items-center justify-center text-zinc-300 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+      {/* MODAL DE ADICIONAR OU EDITAR CARTÃO */}
+      {isModalOpen && (() => {
+        const parsedLimitNum = parseFloat(formLimit.replace(/\./g, "").replace(",", "."));
+        const hasValidLimit = !isNaN(parsedLimitNum) && parsedLimitNum > 0;
+        const formattedLimitText = hasValidLimit
+          ? Number.isInteger(parsedLimitNum)
+            ? `R$ ${parsedLimitNum.toLocaleString("pt-BR")}`
+            : `R$ ${parsedLimitNum.toLocaleString("pt-BR", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}`
+          : "R$ 10.000";
 
-            <div>
-              <h3 className="text-lg font-black text-white">
-                {editingCard ? "Editar Cartão de Crédito" : "Novo Cartão de Crédito"}
-              </h3>
-              <p className="text-xs text-zinc-400">
-                {editingCard
-                  ? "Ajuste limites, datas de fatura e visual deste cartão."
-                  : "Cadastre um novo cartão para gerenciar limites e faturas."}
-              </p>
-            </div>
+        const stepOrder: Array<"name" | "color" | "limit" | "dueDay" | "closingDay" | "owner"> = [
+          "name",
+          "color",
+          "limit",
+          "dueDay",
+          "closingDay",
+          "owner",
+        ];
+        const activeStepIndex = activeFormField ? stepOrder.indexOf(activeFormField) : 6;
 
-            {/* LIVE PREVIEW DO CARTÃO COM HEIGHT AUMENTADO */}
-            <div
-              className="w-full rounded-[24px] p-5 overflow-hidden flex flex-col justify-between min-h-[160px] shadow-xl border border-white/25 select-none relative transition-all duration-300"
-              style={{
-                background: `linear-gradient(135deg, ${formColor} 0%, #111217 70%, #050608 100%)`,
-              }}
+        return (
+          <div className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center sm:p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+            <form
+              onSubmit={handleSaveCard}
+              className="w-full sm:max-w-[420px] bg-[#141416] border border-white/[0.08] rounded-t-[32px] sm:rounded-[32px] px-5 pt-5 pb-6 shadow-2xl flex flex-col gap-5 max-h-[94vh] overflow-y-auto no-scrollbar relative"
             >
+              {/* TOP BAR: X + TÍTULO CENTRALIZADO */}
               <div className="flex items-center justify-between">
-                <span className="text-base font-extrabold text-white drop-shadow-md">
-                  {formName.trim() || "Nome do Cartão"}
-                </span>
-                {formIsDefault && (
-                  <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full liquid-glass text-white border border-white/30">
-                    PADRÃO
-                  </span>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.08] flex items-center justify-center text-white transition-colors cursor-pointer"
+                  aria-label="Fechar"
+                >
+                  <X className="w-4 h-4 stroke-[2.2]" />
+                </button>
+
+                <h3 className="text-base font-bold text-white tracking-tight">
+                  {editingCard ? "Editar cartão" : "Novo cartão"}
+                </h3>
+
+                <div className="w-10 h-10" aria-hidden="true" />
               </div>
 
-              <div className="my-2 flex items-center gap-3">
-                <div className="w-10 h-7 rounded-md bg-amber-400/90 shadow-sm" />
-                <span className="text-xs font-mono font-bold tracking-widest text-white/90">
-                  •••• •••• •••• 4242
-                </span>
+              {/* LIVE PREVIEW DO CARTÃO (SHADCN) */}
+              <div className="w-full flex justify-center">
+                <CreditCardVisual
+                  name={formName.trim() || "Nome do cartão"}
+                  limitText={formattedLimitText}
+                  closingDay={formClosingDay || "30"}
+                  dueDay={formDueDay || "6"}
+                  color={formColor}
+                  isNamePlaceholder={!formName.trim()}
+                  isLimitPlaceholder={!hasValidLimit}
+                  isDatesPlaceholder={!formClosingDay && !formDueDay}
+                  className="max-w-[300px] min-h-[172px]"
+                />
               </div>
 
-              <div className="flex items-center justify-between text-[11px] font-semibold text-white/80 pt-1 border-t border-white/10">
-                <span>{userName.toUpperCase()}</span>
-                <span>
-                  Fecha dia {formClosingDay} • Vence dia {formDueDay}
-                </span>
-              </div>
-            </div>
-
-            {/* PRESETS DE BANCOS ARREDONDADOS */}
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[11px] font-bold text-zinc-400">
-                Bancos Populares (preenchimento rápido)
-              </span>
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
-                {BANK_PRESETS.map((bp) => (
-                  <button
-                    key={bp.name}
-                    type="button"
-                    onClick={() => applyBankPreset(bp)}
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-full liquid-glass-btn text-xs font-semibold text-zinc-200 hover:text-white shrink-0 cursor-pointer"
-                  >
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shadow-xs"
-                      style={{ backgroundColor: bp.color }}
-                    />
-                    <span>{bp.name}</span>
-                  </button>
+              {/* INDICADOR DE ETAPAS (6 PONTOS + PILL FINAL) */}
+              <div className="flex items-center gap-1.5 px-1">
+                {[0, 1, 2, 3, 4, 5, 6].map((idx) => (
+                  <span
+                    key={idx}
+                    className={`h-1.5 rounded-full transition-all duration-300 ${
+                      idx === activeStepIndex
+                        ? "w-7 bg-white"
+                        : "w-1.5 bg-white/25"
+                    }`}
+                  />
                 ))}
               </div>
-            </div>
 
-            {/* FORMULÁRIO */}
-            <form onSubmit={handleSaveCard} className="flex flex-col gap-4">
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-bold text-zinc-300">
-                  Nome do Cartão / Instituição
-                </label>
-                <input
-                  type="text"
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  placeholder="Ex: Nubank Ultravioleta, Santander..."
-                  className="w-full liquid-glass-input rounded-full px-5 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-lime-400 transition-colors"
-                />
-              </div>
+              {/* CONTEÚDO: TELA PRINCIPAL "TUDO CERTO?" OU EDITOR DO CAMPO SELECIONADO */}
+              {activeFormField === null ? (
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-col gap-1 px-0.5">
+                    <h4 className="text-2xl font-bold text-white tracking-tight">Tudo certo?</h4>
+                    <p className="text-sm text-zinc-400">
+                      Confira os dados. Toque em um item para mudar.
+                    </p>
+                  </div>
 
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-bold text-zinc-300">
-                  Limite de Crédito Total (R$)
-                </label>
-                <div className="relative">
-                  <span className="absolute left-5 top-3 text-sm text-zinc-400 font-bold">R$</span>
-                  <input
-                    type="text"
-                    value={formLimit}
-                    onChange={(e) => setFormLimit(e.target.value)}
-                    placeholder="6.000,00"
-                    className="w-full liquid-glass-input rounded-full pl-12 pr-5 py-3 text-sm font-bold text-white placeholder-zinc-500 focus:outline-none focus:border-lime-400 transition-colors"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-bold text-zinc-300">Dia de Fechamento</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="31"
-                    value={formClosingDay}
-                    onChange={(e) => setFormClosingDay(e.target.value)}
-                    placeholder="24"
-                    className="w-full liquid-glass-input rounded-full px-5 py-3 text-sm font-bold text-white focus:outline-none focus:border-lime-400 transition-colors"
-                  />
-                  <span className="text-[10px] text-zinc-500 pl-2">Dia do fechamento</span>
-                </div>
-
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-bold text-zinc-300">Dia de Vencimento</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="31"
-                    value={formDueDay}
-                    onChange={(e) => setFormDueDay(e.target.value)}
-                    placeholder="1"
-                    className="w-full liquid-glass-input rounded-full px-5 py-3 text-sm font-bold text-white focus:outline-none focus:border-lime-400 transition-colors"
-                  />
-                  <span className="text-[10px] text-zinc-500 pl-2">Dia do vencimento</span>
-                </div>
-              </div>
-
-              {/* Seletor de Cores */}
-              <div className="flex flex-col gap-2">
-                <label className="text-xs font-bold text-zinc-300">Cor do Cartão</label>
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  {COLOR_PALETTE.map((col) => (
+                  {/* LISTA AGRUPADA DE ITENS */}
+                  <div className="rounded-[20px] bg-[#1e1e21] border border-white/[0.06] divide-y divide-white/[0.06] overflow-hidden">
+                    {/* 1. Nome */}
                     <button
-                      key={col}
                       type="button"
-                      onClick={() => setFormColor(col)}
-                      className={`w-8 h-8 rounded-full transition-transform cursor-pointer relative flex items-center justify-center ${
-                        formColor === col
-                          ? "scale-115 ring-2 ring-white ring-offset-2 ring-offset-black shadow-lg"
-                          : "hover:scale-105 opacity-85 hover:opacity-100"
-                      }`}
-                      style={{ backgroundColor: col }}
+                      onClick={() => {
+                        setFormError("");
+                        setActiveFormField("name");
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-white/[0.04] active:bg-white/[0.07] transition-colors cursor-pointer text-left"
                     >
-                      {formColor === col && <Check className="w-4 h-4 text-white stroke-[3]" />}
+                      <div className="flex items-center gap-3.5">
+                        <span className="w-5 text-center text-sm font-medium text-zinc-300 tracking-tight">
+                          Aa
+                        </span>
+                        <span className="text-sm font-medium text-white">Nome</span>
+                      </div>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`text-sm truncate max-w-[160px] ${
+                            formName.trim() ? "text-zinc-300" : "text-zinc-500"
+                          }`}
+                        >
+                          {formName.trim() || "Ex: Santander"}
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+                      </div>
                     </button>
-                  ))}
-                </div>
-              </div>
 
-              {/* Checkbox Padrão Arredondado */}
-              <label className="flex items-center gap-3 p-3.5 rounded-2xl liquid-glass border border-white/10 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={formIsDefault}
-                  onChange={(e) => setFormIsDefault(e.target.checked)}
-                  className="w-4 h-4 rounded-full text-lime-400 focus:ring-0 focus:outline-none bg-black border-white/30"
-                />
-                <div className="flex flex-col">
-                  <span className="text-xs font-bold text-white">Definir como cartão padrão</span>
-                  <span className="text-[10px] text-zinc-400">
-                    Novos lançamentos no crédito assumirão esta opção automaticamente
-                  </span>
+                    {/* 2. Cor */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormError("");
+                        setActiveFormField("color");
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-white/[0.04] active:bg-white/[0.07] transition-colors cursor-pointer text-left"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <Palette className="w-5 h-5 text-zinc-300 stroke-[1.75]" />
+                        <span className="text-sm font-medium text-white">Cor</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="w-5 h-5 rounded-full border border-white/15 shrink-0"
+                          style={{ backgroundColor: formColor }}
+                        />
+                        <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+                      </div>
+                    </button>
+
+                    {/* 3. Limite */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormError("");
+                        setActiveFormField("limit");
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-white/[0.04] active:bg-white/[0.07] transition-colors cursor-pointer text-left"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <Banknote className="w-5 h-5 text-zinc-300 stroke-[1.75]" />
+                        <span className="text-sm font-medium text-white">Limite</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-sm ${
+                            hasValidLimit ? "text-zinc-300" : "text-zinc-500"
+                          }`}
+                        >
+                          {hasValidLimit ? formattedLimitText : "Ex: R$ 10.000"}
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+                      </div>
+                    </button>
+
+                    {/* 4. Vence dia */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormError("");
+                        setActiveFormField("dueDay");
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-white/[0.04] active:bg-white/[0.07] transition-colors cursor-pointer text-left"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <Calendar className="w-5 h-5 text-zinc-300 stroke-[1.75]" />
+                        <span className="text-sm font-medium text-white">Vence dia</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-sm ${
+                            formDueDay ? "text-zinc-300" : "text-zinc-500"
+                          }`}
+                        >
+                          {formDueDay || "Ex: 6"}
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+                      </div>
+                    </button>
+
+                    {/* 5. Fecha dia */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormError("");
+                        setActiveFormField("closingDay");
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-white/[0.04] active:bg-white/[0.07] transition-colors cursor-pointer text-left"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <CalendarClock className="w-5 h-5 text-zinc-300 stroke-[1.75]" />
+                        <span className="text-sm font-medium text-white">Fecha dia</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-sm ${
+                            formClosingDay ? "text-zinc-300" : "text-zinc-500"
+                          }`}
+                        >
+                          {formClosingDay || "Ex: 30"}
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+                      </div>
+                    </button>
+
+                    {/* 6. De quem é */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormError("");
+                        setActiveFormField("owner");
+                      }}
+                      className="w-full px-4 py-3.5 flex items-center justify-between hover:bg-white/[0.04] active:bg-white/[0.07] transition-colors cursor-pointer text-left"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <User className="w-5 h-5 text-zinc-300 stroke-[1.75]" />
+                        <span className="text-sm font-medium text-white">De quem é</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm text-zinc-400">
+                          {formIsDefault ? "Meu · Padrão" : "Meu"}
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+                      </div>
+                    </button>
+                  </div>
                 </div>
-              </label>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  {activeFormField === "name" && (
+                    <div className="flex flex-col gap-3">
+                      <div>
+                        <h4 className="text-xl font-bold text-white tracking-tight">
+                          Qual o nome do cartão?
+                        </h4>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          Digite um apelido ou escolha um banco popular.
+                        </p>
+                      </div>
+                      <input
+                        type="text"
+                        autoFocus
+                        value={formName}
+                        onChange={(e) => setFormName(e.target.value)}
+                        placeholder="Ex: Nubank, Santander..."
+                        className="w-full bg-[#1e1e21] border border-white/10 rounded-2xl px-4 py-3.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
+                      />
+                      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+                        {BANK_PRESETS.map((bp) => (
+                          <button
+                            key={bp.name}
+                            type="button"
+                            onClick={() => applyBankPreset(bp)}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1e1e21] border border-white/10 text-xs font-medium text-zinc-200 hover:bg-white/10 shrink-0 cursor-pointer"
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={{ backgroundColor: bp.color }}
+                            />
+                            <span>{bp.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeFormField === "color" && (
+                    <div className="flex flex-col gap-3">
+                      <div>
+                        <h4 className="text-xl font-bold text-white tracking-tight">
+                          Escolha a cor
+                        </h4>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          Personalize o visual do cartão no seu painel.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-6 gap-3 p-4 rounded-[20px] bg-[#1e1e21] border border-white/[0.06]">
+                        {COLOR_PALETTE.map((col) => (
+                          <button
+                            key={col}
+                            type="button"
+                            onClick={() => setFormColor(col)}
+                            className={`w-10 h-10 mx-auto rounded-full transition-transform cursor-pointer flex items-center justify-center ${
+                              formColor === col
+                                ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#1e1e21]"
+                                : "hover:scale-105 opacity-85 hover:opacity-100"
+                            }`}
+                            style={{ backgroundColor: col }}
+                          >
+                            {formColor === col && <Check className="w-4 h-4 text-white stroke-[3]" />}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeFormField === "limit" && (
+                    <div className="flex flex-col gap-3">
+                      <div>
+                        <h4 className="text-xl font-bold text-white tracking-tight">
+                          Qual o limite do cartão?
+                        </h4>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          Informe o limite total disponível para compras.
+                        </p>
+                      </div>
+                      <div className="relative">
+                        <span className="absolute left-4 top-3.5 text-sm text-zinc-400 font-semibold">
+                          R$
+                        </span>
+                        <input
+                          type="text"
+                          autoFocus
+                          value={formLimit}
+                          onChange={(e) => setFormLimit(e.target.value)}
+                          placeholder="10.000"
+                          className="w-full bg-[#1e1e21] border border-white/10 rounded-2xl pl-11 pr-4 py-3.5 text-sm font-semibold text-white placeholder-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
+                        />
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {["1.000", "3.000", "5.000", "10.000", "20.000"].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setFormLimit(preset)}
+                            className="px-3 py-1.5 rounded-full bg-[#1e1e21] border border-white/10 text-xs font-medium text-zinc-200 hover:bg-white/10 cursor-pointer"
+                          >
+                            R$ {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {(activeFormField === "dueDay" || activeFormField === "closingDay") && (
+                    <div className="flex flex-col gap-3">
+                      <div>
+                        <h4 className="text-xl font-bold text-white tracking-tight">
+                          {activeFormField === "dueDay"
+                            ? "Qual o dia de vencimento?"
+                            : "Qual o dia de fechamento?"}
+                        </h4>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          {activeFormField === "dueDay"
+                            ? "Dia do mês em que a fatura vence."
+                            : "Dia do mês em que a fatura fecha."}
+                        </p>
+                      </div>
+                      <input
+                        type="number"
+                        min="1"
+                        max="31"
+                        autoFocus
+                        value={activeFormField === "dueDay" ? formDueDay : formClosingDay}
+                        onChange={(e) =>
+                          activeFormField === "dueDay"
+                            ? setFormDueDay(e.target.value)
+                            : setFormClosingDay(e.target.value)
+                        }
+                        placeholder={activeFormField === "dueDay" ? "Ex: 6" : "Ex: 30"}
+                        className="w-full bg-[#1e1e21] border border-white/10 rounded-2xl px-4 py-3.5 text-sm font-semibold text-white placeholder-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
+                      />
+                      <div className="grid grid-cols-7 gap-1.5 p-3 rounded-[20px] bg-[#1e1e21] border border-white/[0.06]">
+                        {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((day) => {
+                          const current =
+                            activeFormField === "dueDay" ? formDueDay : formClosingDay;
+                          const isSelected = current === day;
+                          return (
+                            <button
+                              key={day}
+                              type="button"
+                              onClick={() =>
+                                activeFormField === "dueDay"
+                                  ? setFormDueDay(day)
+                                  : setFormClosingDay(day)
+                              }
+                              className={`h-8 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                                isSelected
+                                  ? "bg-white text-black"
+                                  : "text-zinc-300 hover:bg-white/10"
+                              }`}
+                            >
+                              {day}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeFormField === "owner" && (
+                    <div className="flex flex-col gap-3">
+                      <div>
+                        <h4 className="text-xl font-bold text-white tracking-tight">
+                          De quem é este cartão?
+                        </h4>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          Configure a titularidade e preferência de uso.
+                        </p>
+                      </div>
+                      <div className="rounded-[20px] bg-[#1e1e21] border border-white/[0.06] divide-y divide-white/[0.06] overflow-hidden">
+                        <div className="px-4 py-3.5 flex items-center justify-between">
+                          <div className="flex items-center gap-3">
+                            <User className="w-5 h-5 text-zinc-300" />
+                            <span className="text-sm font-medium text-white">Meu ({userName})</span>
+                          </div>
+                          <Check className="w-4 h-4 text-white" />
+                        </div>
+                        <label className="px-4 py-3.5 flex items-center justify-between cursor-pointer select-none hover:bg-white/[0.03]">
+                          <div className="flex flex-col">
+                            <span className="text-sm font-medium text-white">
+                              Definir como cartão padrão
+                            </span>
+                            <span className="text-xs text-zinc-400">
+                              Novos lançamentos no crédito assumem este cartão
+                            </span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={formIsDefault}
+                            onChange={(e) => setFormIsDefault(e.target.checked)}
+                            className="w-4 h-4 accent-white rounded cursor-pointer"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {formError && (
-                <div className="flex items-center gap-2 p-3 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold">
+                <div className="flex items-center gap-2 p-3 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{formError}</span>
                 </div>
               )}
 
-              {/* Botões Salvar / Cancelar Arredondados */}
-              <div className="flex items-center gap-3 pt-2">
+              {/* RODAPÉ: BOTÃO < + BOTÃO BRANCO ARREDONDADO */}
+              <div className="flex items-center gap-3 pt-1">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="flex-1 py-3 rounded-full liquid-glass-btn font-bold text-xs cursor-pointer"
+                  onClick={() => {
+                    if (activeFormField !== null) {
+                      setActiveFormField(null);
+                    } else {
+                      setIsModalOpen(false);
+                    }
+                  }}
+                  className="w-12 h-12 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.08] flex items-center justify-center text-white shrink-0 transition-colors cursor-pointer"
+                  aria-label="Voltar"
                 >
-                  Cancelar
+                  <ChevronLeft className="w-5 h-5" />
                 </button>
 
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="flex-1 py-3 rounded-full liquid-glass-btn-accent font-black text-xs cursor-pointer shadow-lg disabled:opacity-50"
-                >
-                  {isSubmitting ? (
-                    <span>Salvando...</span>
-                  ) : (
-                    <span>{editingCard ? "Salvar Alterações" : "Cadastrar Cartão"}</span>
-                  )}
-                </button>
+                {activeFormField === null ? (
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="flex-1 h-12 rounded-full bg-white hover:bg-zinc-200 text-black font-semibold text-sm cursor-pointer shadow-lg transition-colors disabled:opacity-50"
+                  >
+                    {isSubmitting
+                      ? "Salvando..."
+                      : editingCard
+                      ? "Salvar alterações"
+                      : "Criar cartão"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setActiveFormField(null)}
+                    className="flex-1 h-12 rounded-full bg-white hover:bg-zinc-200 text-black font-semibold text-sm cursor-pointer shadow-lg transition-colors"
+                  >
+                    Confirmar
+                  </button>
+                )}
               </div>
             </form>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* MODAL DE EXCLUSÃO ARREDONDADO */}
       {cardToDelete && (

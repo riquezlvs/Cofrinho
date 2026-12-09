@@ -18,7 +18,6 @@ import { CardsTabClient } from "@/components/finance/CardsTabClient";
 import { InvestmentsTabClient } from "@/components/finance/InvestmentsTabClient";
 import { TimeMachineScreen } from "@/components/finance/TimeMachineScreen";
 import { EventsModeScreen } from "@/components/finance/EventsModeScreen";
-import { OpenFinanceRadarCard } from "@/components/finance/OpenFinanceRadarCard";
 import { CofrinhoWrappedScreen } from "@/components/finance/CofrinhoWrappedScreen";
 import { PredictiveAlertsCenter } from "@/components/finance/PredictiveAlertsCenter";
 import { GoalsScreen } from "@/components/finance/GoalsScreen";
@@ -44,7 +43,7 @@ export interface DashboardClientProps {
   embedded?: boolean;
   isPrivacyHidden?: boolean;
   onTogglePrivacy?: () => void;
-  onNavigateToExtrato?: () => void;
+  onNavigateToExtrato?: (options?: { cardId?: string; period?: "invoice" }) => void;
   onNavigateToFluxo?: () => void;
   onAskCofrinho?: () => void;
   onOpenMascot?: () => void;
@@ -188,9 +187,13 @@ export function DashboardClient({
     }
   };
 
-  const handleNavigateExtrato = () => {
+  const handleNavigateExtrato = (options?: { cardId?: string; period?: "invoice" }) => {
+    const cardId =
+      options && typeof options === "object" && "cardId" in options ? options.cardId : undefined;
     if (onNavigateToExtrato) {
-      onNavigateToExtrato();
+      onNavigateToExtrato(cardId ? { cardId, period: options?.period ?? "invoice" } : undefined);
+    } else if (cardId) {
+      router.push(`/extrato?cardId=${encodeURIComponent(cardId)}&period=invoice`);
     } else {
       router.push("/extrato");
     }
@@ -342,7 +345,9 @@ export function DashboardClient({
             userName={userName}
             isPrivacyHidden={isPrivacyHidden}
             onCardsChange={(newCards) => setCards(newCards)}
-            onOpenExtratoWithCard={() => handleNavigateExtrato()}
+            onOpenExtratoWithCard={(cardId) =>
+              handleNavigateExtrato({ cardId, period: "invoice" })
+            }
           />
         ) : selectedSegment === "investimentos" ? (
           /* ABA 2: INVESTIMENTOS (Open Finance) */
@@ -419,15 +424,6 @@ export function DashboardClient({
               allTransactions={allTransactions}
               isPrivacyHidden={isPrivacyHidden}
               onOpenDetails={() => setIsMonthlySpendingDetailsOpen(true)}
-            />
-
-            {/* 3. Radar Inteligente Pós-Sync do Open Finance */}
-            <OpenFinanceRadarCard
-              allTransactions={transactionsWithSettledSplits}
-              people={peopleList}
-              isPrivacyHidden={isPrivacyHidden}
-              onActionComplete={() => router.refresh()}
-              onSelectTransaction={onSelectTransaction}
             />
 
             {/* 4. Grid Bento de Widgets (Categorias, Fluxo de Caixa, Limite Usado, Parcelamentos, Fatura, Assinaturas, Gastos por Categoria) */}

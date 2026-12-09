@@ -42,6 +42,11 @@ export function CofrinhoAppShell({
     txId: string;
     nonce: number;
   } | null>(null);
+  const [extratoFilterRequest, setExtratoFilterRequest] = useState<{
+    cardId?: string;
+    period?: "invoice";
+    nonce: number;
+  } | null>(null);
 
   const refreshGoals = () => {
     getGoals()
@@ -241,7 +246,16 @@ export function CofrinhoAppShell({
             initialPeople={initialExtratoData.people || []}
             isPrivacyHidden={isPrivacyHidden}
             onTogglePrivacy={() => setIsPrivacyHidden((prev) => !prev)}
-            onNavigateToExtrato={() => handleSwitchTab("extrato")}
+            onNavigateToExtrato={(options) => {
+              if (options?.cardId) {
+                setExtratoFilterRequest({
+                  cardId: options.cardId,
+                  period: options.period ?? "invoice",
+                  nonce: Date.now(),
+                });
+              }
+              handleSwitchTab("extrato");
+            }}
             onNavigateToFluxo={() => handleSwitchTab("fluxo")}
             onSelectTransaction={handleOpenTransactionDetail}
             onAskCofrinho={() => openAiChat()}
@@ -270,6 +284,7 @@ export function CofrinhoAppShell({
             onOpenMascot={() => openAiChat()}
             onOverlayChange={setIsExtratoOverlayOpen}
             externalTxOpenRequest={txDetailRequest}
+            externalFilterRequest={extratoFilterRequest}
           />
         </div>
 

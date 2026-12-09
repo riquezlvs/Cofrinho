@@ -13,13 +13,23 @@ interface BankCardsCarouselProps {
   onOpenInvoices?: () => void;
 }
 
-function BankCardIcon({ cardName, size = 24 }: { cardName: string; size?: number }) {
+function BankCardIcon({
+  cardName,
+  color,
+  size = 24,
+}: {
+  cardName: string;
+  color?: string;
+  size?: number;
+}) {
   const [imgError, setImgError] = useState(false);
   const n = (cardName || "").toLowerCase();
 
   const getDomain = (): string | null => {
     if (n.includes("santander")) return "santander.com.br";
-    if (n.includes("nubank") || n.includes("roxinho") || n.includes("nu")) return "nubank.com.br";
+    if (n.includes("nubank") || n.includes("roxinho") || n.includes("ultravioleta") || n.includes("nu")) {
+      return "nubank.com.br";
+    }
     if (n.includes("itau") || n.includes("itaú")) return "itau.com.br";
     if (n.includes("inter")) return "inter.co";
     if (n.includes("bradesco")) return "bradesco.com.br";
@@ -30,7 +40,18 @@ function BankCardIcon({ cardName, size = 24 }: { cardName: string; size?: number
     if (n.includes("btg")) return "btgpactual.com";
 
     const detected = detectBrand(cardName);
-    return detected?.domain || null;
+    if (detected?.domain) return detected.domain;
+
+    const c = (color || "").toLowerCase().trim();
+    if (c === "#820ad1") return "nubank.com.br";
+    if (c === "#ec0000") return "santander.com.br";
+    if (c === "#ec7000") return "itau.com.br";
+    if (c === "#ff7a00") return "inter.co";
+    if (c === "#cc092f") return "bradesco.com.br";
+    if (c === "#0066b3") return "caixa.gov.br";
+    if (c === "#0d2040") return "btgpactual.com";
+
+    return null;
   };
 
   const domain = getDomain();
@@ -122,7 +143,7 @@ export function BankCardsCarousel({
                 </span>
                 {activeCard ? (
                   <span className="text-[11px] text-zinc-300 font-semibold flex items-center gap-2 px-2.5 py-1 rounded-full liquid-glass border border-white/10">
-                    <BankCardIcon cardName={activeCard.cardName} size={16} />
+                    <BankCardIcon cardName={activeCard.cardName} color={activeCard.color} size={16} />
                     <span>{activeCard.cardName} • Fecha em {activeCard.closingDays}d</span>
                   </span>
                 ) : (
@@ -145,7 +166,7 @@ export function BankCardsCarousel({
             {/* Slide 1: Detalhe do Cartão Principal com Ícone Original do Banco */}
             <div className="w-full flex items-center justify-between pb-3.5 border-b border-white/[0.08]">
               <div className="flex items-center gap-2.5">
-                <BankCardIcon cardName={activeCard.cardName} size={28} />
+                <BankCardIcon cardName={activeCard.cardName} color={activeCard.color} size={28} />
                 <span className="text-sm font-extrabold text-white">
                   Cartão {activeCard.cardName}
                 </span>
