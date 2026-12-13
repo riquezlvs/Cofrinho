@@ -14,6 +14,7 @@ import {
   creditCardUpdateSchema,
   detectInjectionAttempt,
   personCreateSchema,
+  personDebtCreateSchema,
   transactionCreateSchema,
   transactionUpdateSchema,
   uuidSchema,
@@ -29,6 +30,7 @@ import {
   InstallmentScheduleItem,
   InstallmentSummary,
   Person,
+  PersonDebt,
   SubscriptionItem,
   SubscriptionSummary,
   Transaction,
@@ -38,8 +40,31 @@ import { addMonths } from "@/lib/dateUtils";
 import { detectBrand } from "@/lib/brands";
 import { doesTransactionBelongToCycle, getBillingCycleByOffset } from "@/lib/billingCycle";
 
-export type { DashboardData, ExtratoData, ExtratoTransaction, Person, InstallmentScheduleItem, TransactionSplit };
+export type {
+  DashboardData,
+  ExtratoData,
+  ExtratoTransaction,
+  Person,
+  PersonDebt,
+  InstallmentScheduleItem,
+  TransactionSplit,
+};
 export { addMonths };
+
+/** Divide um valor total em N parcelas exatas em centavos, alocando eventual resto na 1ª parcela. */
+function splitAmountAcrossInstallments(totalAmount: number, totalInstallments: number): number[] {
+  const count = Math.max(1, Math.round(totalInstallments));
+  const totalCents = Math.max(0, Math.round(Number(totalAmount || 0) * 100));
+  if (count === 1) return [Number((totalCents / 100).toFixed(2))];
+  const baseCents = Math.floor(totalCents / count);
+  const remainderCents = totalCents - baseCents * count;
+  const parts: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const cents = i === 0 ? baseCents + remainderCents : baseCents;
+    parts.push(Number((cents / 100).toFixed(2)));
+  }
+  return parts;
+}
 
 function getUserDisplayName(user: {
   user_metadata?: Record<string, unknown>;
@@ -706,7 +731,7 @@ export async function getExtratoData(): Promise<ExtratoData> {
   const userName = getUserDisplayName(user);
   const userAvatarUrl = getUserAvatarUrl(user);
 
-  const [txRes, catRes, accRes, cardsRes, peopleRes, splitsRes] = await Promise.all([
+  const [txRes, catRes, accRes, cardsRes, peopleRes, splitsRes, personDebtsRes] = await Promise.all([
     supabase
       .from("transactions")
       .select("*, category:categories(*), account:accounts(*), credit_card:credit_cards(*)")
@@ -718,6 +743,11 @@ export async function getExtratoData(): Promise<ExtratoData> {
     supabase.from("credit_cards").select("*").eq("user_id", userId),
     supabase.from("people").select("*").eq("user_id", userId).order("name"),
     supabase.from("splits").select("*").eq("user_id", userId),
+    supabase
+      .from("person_debts")
+      .select("*")
+      .eq("user_id", userId)
+      .order("due_date", { ascending: true }),
   ]);
 
   const rawTransactions = txRes.data || [];
@@ -726,6 +756,7 @@ export async function getExtratoData(): Promise<ExtratoData> {
   const rawCards = cardsRes.data || [];
   const rawPeople = peopleRes.data || [];
   const rawSplits = splitsRes?.data || [];
+  const rawPersonDebts = personDebtsRes?.error ? [] : personDebtsRes?.data || [];
 
   const defaultCategories = [
     { id: "cat-1", name: "Alimentação", type: "expense", color: "#ccff00", icon: "cart" },
@@ -957,13 +988,48 @@ export async function getExtratoData(): Promise<ExtratoData> {
         };
       });
 
-      for (const ep of sortedParcels) {
+      // Detecta splits legados gravados com valor total apenas na 1ª parcela
+      const firstParcelSplits = firstParcel ? splitsByTx[firstParcel.id] || [] : [];
+      const otherParcelsHaveSplits = sortedParcels
+        .slice(1)
+        .some((ep) => (splitsByTx[ep.id] || []).length > 0);
+      const firstParcelAmount = Number(firstParcel?.amount || 0);
+      const legacyDividedSplitsByIndex: Record<number, TransactionSplit[]> = {};
+
+      if (!otherParcelsHaveSplits && firstParcelSplits.length > 0 && sortedParcels.length > 1) {
+        const hasLegacyFullAmount = firstParcelSplits.some(
+          (sp) => firstParcelAmount > 0 && sp.amountOwed > firstParcelAmount + 0.05
+        );
+        const totalForDivision = Math.max(sortedParcels.length, totalInst);
+        for (const sp of firstParcelSplits) {
+          const perParcelValues = hasLegacyFullAmount
+            ? splitAmountAcrossInstallments(sp.amountOwed, totalForDivision)
+            : sortedParcels.map(() => sp.amountOwed);
+          sortedParcels.forEach((_, idx) => {
+            if (!legacyDividedSplitsByIndex[idx]) legacyDividedSplitsByIndex[idx] = [];
+            legacyDividedSplitsByIndex[idx].push({
+              ...sp,
+              amountOwed: perParcelValues[idx] ?? perParcelValues[perParcelValues.length - 1] ?? sp.amountOwed,
+              isLegacyNormalized: true,
+              sourceTransactionId: firstParcel.id,
+            });
+          });
+        }
+      }
+
+      for (let parcelIdx = 0; parcelIdx < sortedParcels.length; parcelIdx++) {
+        const ep = sortedParcels[parcelIdx];
         const instNum = ep.installment_number || 1;
         const instDate = computeParcelDate(ep, instNum, baseDate);
         const parts = instDate.split("-");
         const formattedDate = parts.length === 3 ? `${parts[2]}/${parts[1]}` : instDate;
         const cleanTitle = ep.description.replace(/\(Parcela \d+\/\d+\)/i, "").trim();
         const isPaid = instDate <= today || ep.status === "paid";
+
+        const parcelSplits =
+          legacyDividedSplitsByIndex[parcelIdx] ||
+          splitsByTx[ep.id] ||
+          [];
 
         transactions.push({
           id: ep.id,
@@ -993,8 +1059,8 @@ export async function getExtratoData(): Promise<ExtratoData> {
           creditCardId: ep.credit_card_id || ep.credit_card?.id,
           origin: ep.tags?.includes("open_finance") ? "open_finance" : "manual",
           isHidden: ep.tags?.includes("hidden") || false,
-          splits: splitsByTx[ep.id] || splitsByTx[t.id] || splitsByTx[t.installment_group_id || ""] || [],
-          splitWith: (splitsByTx[ep.id] || splitsByTx[t.id] || splitsByTx[t.installment_group_id || ""] || []).map((s) => s.personName || s.personId),
+          splits: parcelSplits,
+          splitWith: parcelSplits.map((s) => s.personName || s.personId),
         });
       }
     } else {
@@ -1027,12 +1093,29 @@ export async function getExtratoData(): Promise<ExtratoData> {
         });
       }
 
+      const baseSplits = splitsByTx[t.id] || [];
+      const baseHasLegacyFullAmount = baseSplits.some(
+        (sp) => parcelAmount > 0 && sp.amountOwed > parcelAmount + 0.05
+      );
+
       for (let i = 1; i <= totalInst; i++) {
         if (excludedParcels.has(i)) continue;
         const instDate = addMonths(baseDate, i - currentInst);
         const parts = instDate.split("-");
         const formattedDate = parts.length === 3 ? `${parts[2]}/${parts[1]}` : instDate;
         const isPaid = instDate <= today || i <= currentInst;
+
+        const parcelSplits: TransactionSplit[] = baseSplits.map((sp) => {
+          const perParcelValues = baseHasLegacyFullAmount
+            ? splitAmountAcrossInstallments(sp.amountOwed, totalInst)
+            : null;
+          return {
+            ...sp,
+            amountOwed: perParcelValues ? perParcelValues[i - 1] ?? sp.amountOwed : sp.amountOwed,
+            isLegacyNormalized: baseHasLegacyFullAmount || i !== currentInst,
+            sourceTransactionId: t.id,
+          };
+        });
 
         transactions.push({
           id: i === currentInst ? t.id : `${t.id}-parc-${i}`,
@@ -1061,8 +1144,8 @@ export async function getExtratoData(): Promise<ExtratoData> {
           creditCardId: t.credit_card_id || t.credit_card?.id,
           origin: t.tags?.includes("open_finance") ? "open_finance" : "manual",
           isHidden: t.tags?.includes("hidden") || false,
-          splits: splitsByTx[t.id] || splitsByTx[t.installment_group_id || ""] || [],
-          splitWith: (splitsByTx[t.id] || splitsByTx[t.installment_group_id || ""] || []).map((s) => s.personName || s.personId),
+          splits: parcelSplits,
+          splitWith: parcelSplits.map((s) => s.personName || s.personId),
         });
       }
     }
@@ -1081,6 +1164,22 @@ export async function getExtratoData(): Promise<ExtratoData> {
     avatarUrl: p.avatar_url || undefined,
   }));
 
+  const peopleById = new Map(people.map((p) => [p.id, p]));
+  const personDebts: PersonDebt[] = (rawPersonDebts as Array<Record<string, unknown>>).map((d) => ({
+    id: String(d.id),
+    personId: String(d.person_id),
+    personName: peopleById.get(String(d.person_id))?.name,
+    title: String(d.title || "Dívida"),
+    amount: Number(d.amount || 0),
+    dueDate: String(d.due_date || "").split("T")[0],
+    installmentGroupId: d.installment_group_id ? String(d.installment_group_id) : undefined,
+    installmentNumber: Number(d.installment_number || 1),
+    installmentTotal: Number(d.installment_total || 1),
+    isPaid: Boolean(d.is_paid),
+    paidAt: d.paid_at ? String(d.paid_at) : undefined,
+    notes: d.notes ? String(d.notes) : undefined,
+  }));
+
   return {
     userName,
     userAvatarUrl,
@@ -1089,6 +1188,7 @@ export async function getExtratoData(): Promise<ExtratoData> {
     accounts,
     creditCards,
     people,
+    personDebts,
   };
 }
 
@@ -1428,31 +1528,64 @@ export async function createTransaction(payload: {
         return { success: false, error: "Não foi possível registrar o parcelamento." };
       }
 
-      // Splits para a primeira parcela
+      // Divide cada rateio proporcionalmente entre todas as parcelas
       const allSplits = input.splits || (input.split ? [input.split] : []);
       const firstTx = insertedList?.[0];
-      for (const sp of allSplits) {
-        if (sp && firstTx?.id) {
-          try {
-            await supabase.from("splits").insert({
+      const splitsByParcelIndex: Record<number, TransactionSplit[]> = {};
+
+      if (allSplits.length > 0 && insertedList && insertedList.length > 0) {
+        const splitRowsToInsert: Array<{
+          user_id: string;
+          transaction_id: string;
+          person_id: string;
+          amount_owed: number;
+          direction: "receivable" | "payable";
+          is_paid: boolean;
+        }> = [];
+
+        for (const sp of allSplits) {
+          if (!sp) continue;
+          const perParcelAmounts = splitAmountAcrossInstallments(
+            sp.amountOwed,
+            insertedList.length
+          );
+          insertedList.forEach((parcelTx, idx) => {
+            const parcelSplitAmt = perParcelAmounts[idx] ?? 0;
+            if (parcelSplitAmt <= 0 || !parcelTx?.id) return;
+            splitRowsToInsert.push({
               user_id: user.id,
-              transaction_id: firstTx.id,
+              transaction_id: parcelTx.id,
               person_id: sp.personId,
-              amount_owed: sp.amountOwed,
+              amount_owed: parcelSplitAmt,
               direction: "receivable",
               is_paid: false,
             });
+            if (!splitsByParcelIndex[idx]) splitsByParcelIndex[idx] = [];
+            splitsByParcelIndex[idx].push({
+              personId: sp.personId,
+              amountOwed: parcelSplitAmt,
+              percentage: sp.percentage,
+              direction: "receivable",
+              isPaid: false,
+            });
+          });
+        }
+
+        if (splitRowsToInsert.length > 0) {
+          try {
+            await supabase.from("splits").insert(splitRowsToInsert);
           } catch (splitErr) {
-            console.error("Erro ao registrar split no Supabase:", splitErr);
+            console.error("Erro ao registrar splits parcelados no Supabase:", splitErr);
           }
         }
       }
 
       await notifyLargeTransactionIfNeeded(firstTx?.id);
 
-      const allCreated: ExtratoTransaction[] = (insertedList || []).map((t) => {
+      const allCreated: ExtratoTransaction[] = (insertedList || []).map((t, idx) => {
         const p = (t.transaction_date || "").split("-");
         const formattedDate = p.length === 3 ? `${p[2]}/${p[1]}` : t.transaction_date;
+        const parcelSplits = splitsByParcelIndex[idx] || [];
         return {
           id: t.id,
           title: t.description,
@@ -1472,6 +1605,7 @@ export async function createTransaction(payload: {
           dateGroup: t.transaction_date,
           status: t.status,
           isFixed: t.is_fixed,
+          splits: parcelSplits,
         };
       });
 
@@ -2032,6 +2166,58 @@ export async function updateTransaction(
               .eq("user_id", user.id);
           }
         }
+
+        if (validUpdates.splits !== undefined) {
+          const { data: groupParcelsForSplits } = await supabase
+            .from("transactions")
+            .select("id")
+            .eq("installment_group_id", existingTxMeta.installment_group_id)
+            .eq("user_id", user.id);
+          const otherParcelIds = (groupParcelsForSplits || [])
+            .map((gp) => gp.id)
+            .filter((id) => id !== validTxId);
+
+          if (otherParcelIds.length > 0) {
+            const { data: existingOtherSplits } = await supabase
+              .from("splits")
+              .select("transaction_id, person_id, is_paid, paid_at")
+              .in("transaction_id", otherParcelIds)
+              .eq("user_id", user.id);
+            const paidStateByKey = new Map<string, { is_paid: boolean; paid_at: string | null }>();
+            for (const row of existingOtherSplits || []) {
+              paidStateByKey.set(`${row.transaction_id}:${row.person_id}`, {
+                is_paid: Boolean(row.is_paid),
+                paid_at: row.paid_at ?? null,
+              });
+            }
+
+            await supabase
+              .from("splits")
+              .delete()
+              .in("transaction_id", otherParcelIds)
+              .eq("user_id", user.id);
+
+            if (validUpdates.splits.length > 0) {
+              const rowsToInsert = otherParcelIds.flatMap((pid) =>
+                validUpdates.splits!.map((sp) => {
+                  const prevPaid = paidStateByKey.get(`${pid}:${sp.personId}`);
+                  return {
+                    user_id: user.id,
+                    transaction_id: pid,
+                    person_id: sp.personId,
+                    amount_owed: sp.amountOwed,
+                    direction: "receivable",
+                    is_paid: prevPaid ? prevPaid.is_paid : Boolean(sp.isPaid),
+                    paid_at: prevPaid?.paid_at ?? null,
+                  };
+                })
+              );
+              if (rowsToInsert.length > 0) {
+                await supabase.from("splits").insert(rowsToInsert);
+              }
+            }
+          }
+        }
       } catch (groupErr) {
         console.warn("Could not update installment group:", groupErr);
       }
@@ -2375,12 +2561,13 @@ export async function createAccount(payload: {
 
 export async function settlePersonSplits(
   personId: string,
-  transactionId?: string
+  transactionId?: string,
+  transactionIds?: string[]
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const { supabase, user } = await requireAuth();
 
-    const injection = detectInjectionAttempt({ personId, transactionId });
+    const injection = detectInjectionAttempt({ personId, transactionId, transactionIds });
     if (injection.detected) {
       await reportInjectionAttempt(user.id, user.email, "settlePersonSplits", injection);
       return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
@@ -2391,25 +2578,116 @@ export async function settlePersonSplits(
       return { success: false, error: "Identificador de pessoa inválido." };
     }
 
-    let validTxId: string | undefined;
-    if (transactionId !== undefined) {
-      const cleanTxId = transactionId.replace(/-parc-\d+$/, "");
+    const rawTargetIds = Array.isArray(transactionIds) && transactionIds.length > 0
+      ? transactionIds
+      : transactionId !== undefined
+      ? [transactionId]
+      : [];
+
+    const validTxIds: string[] = [];
+    for (const rawId of rawTargetIds) {
+      const cleanTxId = String(rawId).replace(/-parc-\d+$/, "");
       const txParsed = uuidSchema.safeParse(cleanTxId);
       if (!txParsed.success) {
         return { success: false, error: "Identificador de transação inválido." };
       }
-      validTxId = txParsed.data;
+      if (!validTxIds.includes(txParsed.data)) {
+        validTxIds.push(txParsed.data);
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+
+    // Se houver alvos específicos, materializa eventuais splits legados de compras parceladas
+    // antes de dar baixa apenas nas parcelas solicitadas (evita quitar parcelas futuras sem querer).
+    if (validTxIds.length > 0) {
+      const { data: targetTxs } = await supabase
+        .from("transactions")
+        .select("id, installment_group_id, installment_number, installment_total, amount")
+        .in("id", validTxIds)
+        .eq("user_id", user.id);
+
+      const groupIds = Array.from(
+        new Set(
+          (targetTxs || [])
+            .map((tx) => tx.installment_group_id)
+            .filter((gid): gid is string => Boolean(gid))
+        )
+      );
+
+      for (const gid of groupIds) {
+        const { data: groupParcels } = await supabase
+          .from("transactions")
+          .select("id, installment_number, installment_total, amount")
+          .eq("installment_group_id", gid)
+          .eq("user_id", user.id)
+          .order("installment_number", { ascending: true });
+
+        if (!groupParcels || groupParcels.length <= 1) continue;
+
+        const parcelIds = groupParcels.map((p) => p.id);
+        const { data: existingGroupSplits } = await supabase
+          .from("splits")
+          .select("id, transaction_id, amount_owed, direction, is_paid, paid_at")
+          .in("transaction_id", parcelIds)
+          .eq("person_id", personParsed.data)
+          .eq("user_id", user.id);
+
+        const firstParcel = groupParcels[0];
+        const firstSplits = (existingGroupSplits || []).filter(
+          (s) => s.transaction_id === firstParcel.id
+        );
+        const otherSplits = (existingGroupSplits || []).filter(
+          (s) => s.transaction_id !== firstParcel.id
+        );
+
+        if (firstSplits.length > 0 && otherSplits.length === 0) {
+          const firstParcelAmt = Number(firstParcel.amount || 0);
+          const legacySplit = firstSplits[0];
+          const legacyAmt = Number(legacySplit.amount_owed || 0);
+          const hasLegacyFullAmount = firstParcelAmt > 0 && legacyAmt > firstParcelAmt + 0.05;
+          const totalForDivision = Math.max(
+            groupParcels.length,
+            Number(firstParcel.installment_total || groupParcels.length)
+          );
+          const perParcelValues = hasLegacyFullAmount
+            ? splitAmountAcrossInstallments(legacyAmt, totalForDivision)
+            : groupParcels.map(() => legacyAmt);
+
+          // Substitui o split único legado por splits individuais por parcela
+          await supabase
+            .from("splits")
+            .delete()
+            .eq("id", legacySplit.id)
+            .eq("user_id", user.id);
+
+          const materializedRows = groupParcels.map((gp, idx) => ({
+            user_id: user.id,
+            transaction_id: gp.id,
+            person_id: personParsed.data,
+            amount_owed:
+              perParcelValues[idx] ?? perParcelValues[perParcelValues.length - 1] ?? legacyAmt,
+            direction: legacySplit.direction || "receivable",
+            is_paid: Boolean(legacySplit.is_paid),
+            paid_at: legacySplit.paid_at ?? null,
+          }));
+
+          await supabase.from("splits").insert(materializedRows);
+        }
+      }
     }
 
     let query = supabase
       .from("splits")
-      .update({ is_paid: true, paid_at: new Date().toISOString() })
+      .update({ is_paid: true, paid_at: nowIso })
       .eq("user_id", user.id)
       .eq("person_id", personParsed.data)
       .eq("is_paid", false);
 
-    if (validTxId) {
-      query = query.eq("transaction_id", validTxId);
+    if (validTxIds.length === 1) {
+      query = query.eq("transaction_id", validTxIds[0]);
+    } else if (validTxIds.length > 1) {
+      query = query.in("transaction_id", validTxIds);
     }
 
     const { error } = await query;
@@ -2426,6 +2704,232 @@ export async function settlePersonSplits(
     }
     console.error("Erro interno ao quitar rateio:", err);
     return { success: false, error: "Erro interno ao quitar rateio." };
+  }
+}
+
+export async function createPersonDebt(payload: {
+  personId: string;
+  title: string;
+  amount: number;
+  dueDate: string;
+  installmentTotal?: number;
+  notes?: string;
+}): Promise<{ success: boolean; data?: PersonDebt[]; error?: string }> {
+  try {
+    const { supabase, user } = await requireAuth();
+
+    const injection = detectInjectionAttempt(payload);
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "createPersonDebt", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const parsed = personDebtCreateSchema.safeParse({
+      personId: payload?.personId,
+      title: payload?.title,
+      amount: payload?.amount,
+      dueDate: payload?.dueDate,
+      installmentTotal: payload?.installmentTotal ?? 1,
+      notes: payload?.notes?.trim() ? payload.notes.trim() : undefined,
+    });
+
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Dados inválidos para registrar a dívida.",
+      };
+    }
+
+    const input = parsed.data;
+    const totalInst = input.installmentTotal || 1;
+    const parcelAmounts = splitAmountAcrossInstallments(input.amount, totalInst);
+    const installmentGroupId = totalInst > 1 ? crypto.randomUUID() : null;
+
+    const rows = parcelAmounts.map((amt, idx) => ({
+      user_id: user.id,
+      person_id: input.personId,
+      title: input.title,
+      amount: amt,
+      due_date: addMonths(input.dueDate, idx),
+      installment_group_id: installmentGroupId,
+      installment_number: idx + 1,
+      installment_total: totalInst,
+      is_paid: false,
+      notes: input.notes || null,
+    }));
+
+    const { data, error } = await supabase
+      .from("person_debts")
+      .insert(rows)
+      .select("*");
+
+    if (error || !data) {
+      console.error("Erro ao registrar dívida a pagar:", error);
+      return {
+        success: false,
+        error:
+          "Não foi possível registrar a dívida. Verifique se a migration person_debts foi aplicada.",
+      };
+    }
+
+    const created: PersonDebt[] = (data as Array<Record<string, unknown>>).map((d) => ({
+      id: String(d.id),
+      personId: String(d.person_id),
+      title: String(d.title),
+      amount: Number(d.amount || 0),
+      dueDate: String(d.due_date || "").split("T")[0],
+      installmentGroupId: d.installment_group_id ? String(d.installment_group_id) : undefined,
+      installmentNumber: Number(d.installment_number || 1),
+      installmentTotal: Number(d.installment_total || 1),
+      isPaid: Boolean(d.is_paid),
+      paidAt: d.paid_at ? String(d.paid_at) : undefined,
+      notes: d.notes ? String(d.notes) : undefined,
+    }));
+
+    return { success: true, data: created };
+  } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro interno ao registrar dívida:", err);
+    return { success: false, error: "Erro interno ao registrar dívida." };
+  }
+}
+
+export async function settlePersonDebt(
+  debtId: string,
+  scope: "single" | "all" = "single"
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { supabase, user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ debtId, scope });
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "settlePersonDebt", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const idParsed = uuidSchema.safeParse(debtId);
+    if (!idParsed.success) {
+      return { success: false, error: "Identificador de dívida inválido." };
+    }
+
+    const validScope = scope === "all" ? "all" : "single";
+    const nowIso = new Date().toISOString();
+
+    if (validScope === "all") {
+      const { data: existing } = await supabase
+        .from("person_debts")
+        .select("person_id, installment_group_id")
+        .eq("id", idParsed.data)
+        .eq("user_id", user.id)
+        .single();
+
+      if (!existing) {
+        return { success: false, error: "Dívida não encontrada." };
+      }
+
+      let query = supabase
+        .from("person_debts")
+        .update({ is_paid: true, paid_at: nowIso })
+        .eq("user_id", user.id)
+        .eq("is_paid", false);
+
+      if (existing.installment_group_id) {
+        query = query.eq("installment_group_id", existing.installment_group_id);
+      } else {
+        query = query.eq("person_id", existing.person_id);
+      }
+
+      const { error } = await query;
+      if (error) {
+        console.error("Erro ao quitar dívidas:", error);
+        return { success: false, error: "Não foi possível quitar a dívida." };
+      }
+      return { success: true };
+    }
+
+    const { error } = await supabase
+      .from("person_debts")
+      .update({ is_paid: true, paid_at: nowIso })
+      .eq("id", idParsed.data)
+      .eq("user_id", user.id);
+
+    if (error) {
+      console.error("Erro ao quitar dívida:", error);
+      return { success: false, error: "Não foi possível quitar a dívida." };
+    }
+
+    return { success: true };
+  } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro interno ao quitar dívida:", err);
+    return { success: false, error: "Erro interno ao quitar dívida." };
+  }
+}
+
+export async function deletePersonDebt(
+  debtId: string,
+  scope: "single" | "all" = "single"
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { supabase, user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ debtId, scope });
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "deletePersonDebt", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const idParsed = uuidSchema.safeParse(debtId);
+    if (!idParsed.success) {
+      return { success: false, error: "Identificador de dívida inválido." };
+    }
+
+    const validScope = scope === "all" ? "all" : "single";
+
+    if (validScope === "all") {
+      const { data: existing } = await supabase
+        .from("person_debts")
+        .select("installment_group_id")
+        .eq("id", idParsed.data)
+        .eq("user_id", user.id)
+        .single();
+
+      if (existing?.installment_group_id) {
+        const { error } = await supabase
+          .from("person_debts")
+          .delete()
+          .eq("installment_group_id", existing.installment_group_id)
+          .eq("user_id", user.id);
+        if (error) {
+          console.error("Erro ao excluir parcelas da dívida:", error);
+          return { success: false, error: "Não foi possível excluir a dívida." };
+        }
+        return { success: true };
+      }
+    }
+
+    const { error } = await supabase
+      .from("person_debts")
+      .delete()
+      .eq("id", idParsed.data)
+      .eq("user_id", user.id);
+
+    if (error) {
+      console.error("Erro ao excluir dívida:", error);
+      return { success: false, error: "Não foi possível excluir a dívida." };
+    }
+
+    return { success: true };
+  } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro interno ao excluir dívida:", err);
+    return { success: false, error: "Erro interno ao excluir dívida." };
   }
 }
 

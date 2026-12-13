@@ -32,6 +32,7 @@ import {
   ExtratoTransaction,
   ExtratoCategory,
   Person,
+  PersonDebt,
 } from "@/types/finance";
 import { Clock, PiggyBank, Plane, Sparkles } from "lucide-react";
 
@@ -40,6 +41,7 @@ export interface DashboardClientProps {
   allTransactions?: ExtratoTransaction[];
   allCategories?: ExtratoCategory[];
   initialPeople?: Person[];
+  initialPersonDebts?: PersonDebt[];
   embedded?: boolean;
   isPrivacyHidden?: boolean;
   onTogglePrivacy?: () => void;
@@ -58,6 +60,7 @@ export function DashboardClient({
   allTransactions,
   allCategories,
   initialPeople = [],
+  initialPersonDebts = [],
   embedded = false,
   isPrivacyHidden: externalPrivacy,
   onTogglePrivacy: externalTogglePrivacy,
@@ -89,6 +92,9 @@ export function DashboardClient({
   const [extraPeople, setExtraPeople] = useState<Person[]>([]);
   const [deletedPersonIds, setDeletedPersonIds] = useState<Set<string>>(() => new Set());
   const [settledSplitKeys, setSettledSplitKeys] = useState<Set<string>>(() => new Set());
+  const [extraPersonDebts, setExtraPersonDebts] = useState<PersonDebt[]>([]);
+  const [settledDebtIds, setSettledDebtIds] = useState<Set<string>>(() => new Set());
+  const [deletedDebtIds, setDeletedDebtIds] = useState<Set<string>>(() => new Set());
   const [cardLimitsModalTab, setCardLimitsModalTab] = useState<CardLimitsTab | null>(null);
   const [subscriptionsState, setSubscriptionsState] = useState<SubscriptionSummary>(
     initialData.subscriptions
@@ -132,9 +138,26 @@ export function DashboardClient({
     [allTransactions, settledSplitKeys, deletedPersonIds]
   );
 
+  const personDebtsList: PersonDebt[] = useMemo(() => {
+    const merged = [
+      ...initialPersonDebts,
+      ...extraPersonDebts.filter((d) => !initialPersonDebts.some((init) => init.id === d.id)),
+    ];
+    return merged
+      .filter((d) => !deletedDebtIds.has(d.id) && !deletedPersonIds.has(d.personId))
+      .map((d) => (settledDebtIds.has(d.id) ? { ...d, isPaid: true } : d));
+  }, [initialPersonDebts, extraPersonDebts, deletedDebtIds, deletedPersonIds, settledDebtIds]);
+
   const predictiveAlerts = useMemo(
-    () => computePredictiveAlerts(initialData, transactionsWithSettledSplits, peopleList),
-    [initialData, transactionsWithSettledSplits, peopleList]
+    () =>
+      computePredictiveAlerts(
+        initialData,
+        transactionsWithSettledSplits,
+        peopleList,
+        new Date(),
+        personDebtsList
+      ),
+    [initialData, transactionsWithSettledSplits, peopleList, personDebtsList]
   );
 
   const handleOpenGoals = () => {
@@ -434,6 +457,7 @@ export function DashboardClient({
               subscriptions={subscriptionsState}
               categories={initialData.monthOverview.categories}
               people={peopleList}
+              personDebts={personDebtsList}
               allTransactions={transactionsWithSettledSplits}
               totalMonthSpent={initialData.monthOverview.totalSpent}
               topCategoryName={initialData.monthOverview.topCategoryName}
@@ -570,6 +594,8 @@ export function DashboardClient({
         onClose={() => setIsPeopleDetailsOpen(false)}
         people={peopleList}
         allTransactions={transactionsWithSettledSplits}
+        creditCards={cards}
+        personDebts={personDebtsList}
         isPrivacyHidden={isPrivacyHidden}
         onTogglePrivacy={handleTogglePrivacy}
         onSelectTransaction={onSelectTransaction}
@@ -592,10 +618,59 @@ export function DashboardClient({
           setExtraPeople((prev) => prev.filter((p) => p.id !== personId));
           router.refresh();
         }}
-        onSplitsSettled={(personId, transactionId) => {
+        onSplitsSettled={(personId, transactionId, transactionIds) => {
           setSettledSplitKeys((prev) => {
             const next = new Set(prev);
-            next.add(transactionId ? `${personId}:${transactionId}` : `${personId}:ALL`);
+            if (transactionIds && transactionIds.length > 0) {
+              for (const txId of transactionIds) {
+                next.add(`${personId}:${txId}`);
+              }
+            } else if (transactionId) {
+              next.add(`${personId}:${transactionId}`);
+            } else {
+              next.add(`${personId}:ALL`);
+            }
+            return next;
+          });
+          router.refresh();
+        }}
+        onPersonDebtAdded={(debts) => {
+          setExtraPersonDebts((prev) => [...prev, ...debts]);
+          router.refresh();
+        }}
+        onPersonDebtSettled={(debtId, scope) => {
+          setSettledDebtIds((prev) => {
+            const next = new Set(prev);
+            if (scope === "all") {
+              const target = personDebtsList.find((d) => d.id === debtId);
+              for (const d of personDebtsList) {
+                if (
+                  (target?.installmentGroupId && d.installmentGroupId === target.installmentGroupId) ||
+                  (!target?.installmentGroupId && d.personId === target?.personId)
+                ) {
+                  next.add(d.id);
+                }
+              }
+            }
+            next.add(debtId);
+            return next;
+          });
+          router.refresh();
+        }}
+        onPersonDebtDeleted={(debtId, scope) => {
+          setDeletedDebtIds((prev) => {
+            const next = new Set(prev);
+            if (scope === "all") {
+              const target = personDebtsList.find((d) => d.id === debtId);
+              if (target?.installmentGroupId) {
+                for (const d of personDebtsList) {
+                  if (d.installmentGroupId === target.installmentGroupId) {
+                    next.add(d.id);
+                  }
+                }
+              }
+            }
+            next.add(debtId);
             return next;
           });
           router.refresh();

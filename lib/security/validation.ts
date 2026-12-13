@@ -295,6 +295,15 @@ export const personCreateSchema = z.object({
   phone: safeText(0, 30).optional(),
 });
 
+export const personDebtCreateSchema = z.object({
+  personId: uuidSchema,
+  title: safeText(1, 160),
+  amount: z.coerce.number().finite().positive("O valor deve ser maior que zero.").max(100_000_000),
+  dueDate: dateYmdSchema,
+  installmentTotal: z.coerce.number().int().min(1).max(60).optional().default(1),
+  notes: safeText(0, 300).optional(),
+});
+
 export const pluggySyncSchema = z.object({
   itemId: z
     .string()

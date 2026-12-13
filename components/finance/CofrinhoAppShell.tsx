@@ -244,6 +244,7 @@ export function CofrinhoAppShell({
             allTransactions={initialExtratoData.transactions}
             allCategories={initialExtratoData.categories || []}
             initialPeople={initialExtratoData.people || []}
+            initialPersonDebts={initialExtratoData.personDebts || []}
             isPrivacyHidden={isPrivacyHidden}
             onTogglePrivacy={() => setIsPrivacyHidden((prev) => !prev)}
             onNavigateToExtrato={(options) => {

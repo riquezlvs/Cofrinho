@@ -111,6 +111,8 @@ export interface TransactionSplit {
   phone?: string;
   isPaid?: boolean;
   direction?: "receivable" | "payable";
+  isLegacyNormalized?: boolean;
+  sourceTransactionId?: string;
 }
 
 export interface ExtratoTransaction {
@@ -180,6 +182,21 @@ export interface Person {
   avatarUrl?: string;
 }
 
+export interface PersonDebt {
+  id: string;
+  personId: string;
+  personName?: string;
+  title: string;
+  amount: number;
+  dueDate: string; // YYYY-MM-DD
+  installmentGroupId?: string;
+  installmentNumber: number;
+  installmentTotal: number;
+  isPaid: boolean;
+  paidAt?: string;
+  notes?: string;
+}
+
 export interface SplitPayload {
   personId: string;
   personName: string;
@@ -202,6 +219,7 @@ export interface ExtratoData {
   accounts?: ExtratoAccount[];
   creditCards?: ExtratoCreditCard[];
   people?: Person[];
+  personDebts?: PersonDebt[];
 }
 
 export interface DashboardData {

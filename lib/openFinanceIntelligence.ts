@@ -49,6 +49,7 @@ export interface PixSplitMatchAlert {
   personName: string;
   pendingTotalOwed: number;
   pendingSplitsCount: number;
+  dueNowTransactionIds: string[];
   amountMatchesExact: boolean;
   matchScore: number;
 }
@@ -743,9 +744,11 @@ export function analyzeOpenFinanceRadar(
     }
   }
 
-  // 4) Entradas Pix recentes que batem com pessoa com splits não pagos
-  const { summaries } = computePeopleDebtSummary(people || [], visibleTxs);
-  const owingPeople = summaries.filter((s) => s.pendingCount > 0 && s.totalOwed > 0);
+  // 4) Entradas Pix recentes que batem com pessoa com splits não pagos na fatura atual/vencidas
+  const { summaries } = computePeopleDebtSummary(people || [], visibleTxs, {
+    autoApplyOpenFinancePix: false,
+  });
+  const owingPeople = summaries.filter((s) => s.pendingCount > 0 && s.receivableDueNow > 0);
 
   if (owingPeople.length > 0) {
     const allTimestamps = visibleTxs
@@ -789,8 +792,8 @@ export function analyzeOpenFinanceRadar(
         const firstName = personParts[0];
         const hasFirstName = firstName.length >= 3 && txTokens.has(firstName);
 
-        const matchesExactTotal = Math.abs(receivedAmount - summary.totalOwed) <= 0.05;
-        const matchesAnySplit = summary.splits.some(
+        const matchesExactTotal = Math.abs(receivedAmount - summary.receivableDueNow) <= 0.05;
+        const matchesAnySplit = summary.dueNowSplits.some(
           (sp) => !sp.isPaid && Math.abs(receivedAmount - sp.amountOwed) <= 0.05
         );
 
@@ -817,8 +820,9 @@ export function analyzeOpenFinanceRadar(
             receivedAmount,
             personId: summary.person.id,
             personName: summary.person.name,
-            pendingTotalOwed: summary.totalOwed,
+            pendingTotalOwed: summary.receivableDueNow,
             pendingSplitsCount: summary.pendingCount,
+            dueNowTransactionIds: summary.dueNowSplits.map((sp) => sp.transactionId),
             amountMatchesExact: matchesExactTotal,
             matchScore: totalScore,
           };

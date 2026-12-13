@@ -7,6 +7,7 @@ import {
   SubscriptionSummary,
   CategorySpend,
   Person,
+  PersonDebt,
   ExtratoTransaction,
   AccountSummary,
 } from "@/types/finance";
@@ -25,6 +26,7 @@ interface BentoDashboardGridProps {
   subscriptions: SubscriptionSummary;
   categories: CategorySpend[];
   people?: Person[];
+  personDebts?: PersonDebt[];
   allTransactions?: ExtratoTransaction[];
   totalMonthSpent?: number;
   topCategoryName?: string;
@@ -145,6 +147,7 @@ export function BentoDashboardGrid({
   subscriptions,
   categories,
   people = [],
+  personDebts = [],
   allTransactions = [],
   totalMonthSpent,
   topCategoryName = "Alimentação",
@@ -611,12 +614,18 @@ export function BentoDashboardGrid({
           );
         })()}
 
-        {/* Widget 8: Pessoas (Cadastro e quanto cada um está devendo) */}
+        {/* Widget 8: Pessoas (Cadastro e quanto cada um está devendo / você deve) */}
         {(() => {
-          const { summaries, totalOwed, debtorsCount } = computePeopleDebtSummary(
-            people,
-            allTransactions
-          );
+          const {
+            summaries,
+            totalOwed,
+            totalPayable,
+            debtorsCount,
+            creditorsCount,
+          } = computePeopleDebtSummary(people, allTransactions, {
+            creditCards,
+            personDebts,
+          });
           const previewPeople = summaries.slice(0, 3);
 
           return (
@@ -674,6 +683,15 @@ export function BentoDashboardGrid({
                 >
                   R$ {formatCurrency(totalOwed)}
                 </span>
+                {totalPayable > 0 && (
+                  <span
+                    className={`text-[11px] font-semibold text-amber-300 leading-tight ${
+                      isPrivacyHidden ? "balance-blur" : ""
+                    }`}
+                  >
+                    Você deve R$ {formatCurrency(totalPayable)}
+                  </span>
+                )}
                 <span className="text-[11px] font-medium text-zinc-400 mt-0.5">
                   {summaries.length === 0
                     ? "Nenhuma cadastrada"
@@ -681,6 +699,10 @@ export function BentoDashboardGrid({
                     ? `${summaries.length} ${
                         summaries.length === 1 ? "pessoa" : "pessoas"
                       } • ${debtorsCount} devendo`
+                    : creditorsCount > 0
+                    ? `${creditorsCount} ${
+                        creditorsCount === 1 ? "dívida a pagar" : "dívidas a pagar"
+                      }`
                     : `${summaries.length} ${
                         summaries.length === 1 ? "cadastrada" : "cadastradas"
                       } • Tudo quitado`}

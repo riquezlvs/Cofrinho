@@ -165,7 +165,11 @@ export function OpenFinanceRadarCard({
     setBusyId(match.id);
     setFeedback(null);
     try {
-      const res = await settlePersonSplitsAction(match.personId);
+      const res = await settlePersonSplitsAction(
+        match.personId,
+        undefined,
+        match.dueNowTransactionIds.length > 0 ? match.dueNowTransactionIds : undefined
+      );
       if (!res.success) {
         setFeedback({
           type: "error",

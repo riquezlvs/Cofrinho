@@ -4,6 +4,7 @@ import {
   DashboardData,
   ExtratoTransaction,
   Person,
+  PersonDebt,
 } from "@/types/finance";
 import { getBillingCycleByOffset } from "@/lib/billingCycle";
 import { computePeopleDebtSummary } from "@/lib/peopleSummary";
@@ -585,7 +586,8 @@ export function computePredictiveAlerts(
   dashboardData: DashboardData,
   allTransactions: ExtratoTransaction[],
   people: Person[],
-  refDate: Date = new Date()
+  refDate: Date = new Date(),
+  personDebts: PersonDebt[] = []
 ): PredictiveAlert[] {
   const alerts: PredictiveAlert[] = [];
 
@@ -729,22 +731,58 @@ export function computePredictiveAlerts(
     });
   }
 
-  // (d) Pendências de amigos (splits não pagos) acumuladas
-  const debtSummary = computePeopleDebtSummary(people || [], allTransactions || []);
+  // (d) Pendências de amigos (splits da fatura atual/vencidas + dívidas "Eu devo")
+  const debtSummary = computePeopleDebtSummary(people || [], allTransactions || [], {
+    creditCards: dashboardData.creditCards || [],
+    personDebts,
+    refDate,
+  });
   if (debtSummary.totalOwed > 0) {
     const debtorsLabel =
       debtSummary.debtorsCount === 1
-        ? "1 amigo com rateio em aberto"
-        : `${debtSummary.debtorsCount} amigos com rateios em aberto`;
+        ? "1 amigo com parcela em aberto na fatura"
+        : `${debtSummary.debtorsCount} amigos com parcelas em aberto na fatura`;
 
     alerts.push({
       id: "splits-pending-receivables",
-      title: `Pendências de amigos acumuladas`,
+      title: `Pendências de amigos na fatura`,
       description: `${debtorsLabel}, totalizando ${formatBRLCompact(debtSummary.totalOwed)} para receber via Pix.`,
       severity: debtSummary.totalOwed >= 250 ? "medium" : "info",
       category: "split",
       amount: debtSummary.totalOwed,
       actionLabel: "Cobrar amigos",
+    });
+  }
+
+  // (d2) Dívidas "Eu devo" atrasadas ou vencendo em até 5 dias
+  const urgentPayables = debtSummary.summaries.filter(
+    (s) =>
+      s.payableRemainingAfterPix > 0 &&
+      s.nextPayableDaysUntil !== undefined &&
+      s.nextPayableDaysUntil <= 5
+  );
+  if (urgentPayables.length > 0) {
+    const hasOverdue = urgentPayables.some((s) => (s.nextPayableDaysUntil ?? 0) < 0);
+    const urgentTotal = urgentPayables.reduce((sum, s) => sum + s.payableRemainingAfterPix, 0);
+    const first = urgentPayables[0];
+    const deadlineText =
+      (first.nextPayableDaysUntil ?? 0) < 0
+        ? `atrasada há ${Math.abs(first.nextPayableDaysUntil ?? 0)} dia(s)`
+        : first.nextPayableDaysUntil === 0
+        ? "vence hoje"
+        : `vence em ${first.nextPayableDaysUntil} dia(s)`;
+
+    alerts.push({
+      id: "person-debts-payable-urgent",
+      title: hasOverdue ? "Você tem dívida atrasada com amigo" : "Prazo próximo para pagar amigo",
+      description:
+        urgentPayables.length === 1
+          ? `Você deve ${formatBRLCompact(first.payableRemainingAfterPix)} para ${first.person.name} (${deadlineText}).`
+          : `Você tem ${urgentPayables.length} pessoas para pagar em breve, totalizando ${formatBRLCompact(urgentTotal)}.`,
+      severity: hasOverdue ? "high" : "medium",
+      category: "split",
+      amount: urgentTotal,
+      actionLabel: "Ver pessoas",
     });
   }
 

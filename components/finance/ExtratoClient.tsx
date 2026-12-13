@@ -1805,6 +1805,16 @@ export function ExtratoClient({
         const instDate = addMonths(newDate, i - 1);
         const parts = instDate.split("-");
         const fDate = parts.length === 3 ? `${parts[2]}/${parts[1]}` : instDate;
+        const parcelSplitsForLocal: TransactionSplit[] = splitsForLocal.map((sp) => {
+          const totalCents = Math.round(sp.amountOwed * 100);
+          const baseCents = Math.floor(totalCents / instTotal);
+          const remainderCents = totalCents - baseCents * instTotal;
+          const parcelCents = i === 1 ? baseCents + remainderCents : baseCents;
+          return {
+            ...sp,
+            amountOwed: Number((parcelCents / 100).toFixed(2)),
+          };
+        });
         newItems.push({
           id: `${tempId}-parc-${i}`,
           title: newTitle.trim(),
@@ -1828,7 +1838,7 @@ export function ExtratoClient({
           formattedDate: fDate,
           status: i === 1 ? "paid" : "pending",
           isFixed: false,
-          splits: i === 1 ? splitsForLocal : [],
+          splits: parcelSplitsForLocal,
         });
       }
     } else {

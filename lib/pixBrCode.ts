@@ -13,6 +13,10 @@ export interface WhatsAppChargeSplitItem {
   formattedDate?: string;
   isPaid?: boolean;
   direction?: "receivable" | "payable";
+  installmentNumber?: number;
+  installmentTotal?: number;
+  invoiceLabel?: string;
+  billingBucket?: "overdue" | "current_invoice" | "future";
 }
 
 export interface BuildWhatsAppChargeUrlInput {
@@ -151,23 +155,32 @@ export function buildWhatsAppChargeUrl({
 }: BuildWhatsAppChargeUrlInput): string {
   const firstName = (personName || "").trim().split(/\s+/)[0] || "oi";
   const pendingReceivables = splits.filter(
-    (sp) => !sp.isPaid && sp.direction !== "payable"
+    (sp) => !sp.isPaid && sp.direction !== "payable" && sp.billingBucket !== "future"
   );
   const itemsToList =
     pendingReceivables.length > 0
       ? pendingReceivables
-      : splits.filter((sp) => !sp.isPaid);
+      : splits.filter((sp) => !sp.isPaid && sp.billingBucket !== "future");
 
   const lines: string[] = [
-    `Oi ${firstName}! Segue o resumo do nosso acerto no Cofrinho:`,
+    `Oi ${firstName}! Segue o resumo do nosso acerto da fatura no Cofrinho:`,
     "",
   ];
 
   if (itemsToList.length > 0) {
     for (const item of itemsToList) {
-      const dateSuffix = item.formattedDate ? ` (${item.formattedDate})` : "";
+      const metaParts: string[] = [];
+      if (item.installmentTotal && item.installmentTotal > 1 && item.installmentNumber) {
+        metaParts.push(`Parcela ${item.installmentNumber}/${item.installmentTotal}`);
+      }
+      if (item.invoiceLabel) {
+        metaParts.push(item.invoiceLabel);
+      } else if (item.formattedDate) {
+        metaParts.push(item.formattedDate);
+      }
+      const suffix = metaParts.length > 0 ? ` (${metaParts.join(" • ")})` : "";
       lines.push(
-        `• ${item.title}${dateSuffix}: R$ ${formatBrlAmount(item.amountOwed)}`
+        `• ${item.title}${suffix}: R$ ${formatBrlAmount(item.amountOwed)}`
       );
     }
     lines.push("");

@@ -6,16 +6,20 @@ import { AuthError, requireAuth } from "@/lib/auth/session";
 import {
   createTransaction,
   createPerson,
+  createPersonDebt,
   deletePerson,
+  deletePersonDebt,
   deleteTransaction,
   updateTransaction,
   settlePersonSplits,
+  settlePersonDebt,
 } from "@/lib/finance";
 import { extractRequestContext, recordSecurityEvent } from "@/lib/security/audit";
 import { penalizeIp } from "@/lib/security/rateLimit";
 import {
   detectInjectionAttempt,
   personCreateSchema,
+  personDebtCreateSchema,
   transactionCreateSchema,
   transactionUpdateSchema,
   uuidSchema,
@@ -185,11 +189,15 @@ export async function deletePersonAction(personId: string) {
   }
 }
 
-export async function settlePersonSplitsAction(personId: string, transactionId?: string) {
+export async function settlePersonSplitsAction(
+  personId: string,
+  transactionId?: string,
+  transactionIds?: string[]
+) {
   try {
     const { user } = await requireAuth();
 
-    const injection = detectInjectionAttempt({ personId, transactionId });
+    const injection = detectInjectionAttempt({ personId, transactionId, transactionIds });
     if (injection.detected) {
       await reportActionInjection(user.id, user.email, "settlePersonSplitsAction", injection);
       return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
@@ -208,7 +216,20 @@ export async function settlePersonSplitsAction(personId: string, transactionId?:
       }
     }
 
-    const res = await settlePersonSplits(personParsed.data, transactionId);
+    if (transactionIds !== undefined) {
+      if (!Array.isArray(transactionIds) || transactionIds.length > 200) {
+        return { success: false, error: "Lista de transações inválida." };
+      }
+      for (const rawId of transactionIds) {
+        const cleanTxId = String(rawId).replace(/-parc-\d+$/, "");
+        const txParsed = uuidSchema.safeParse(cleanTxId);
+        if (!txParsed.success) {
+          return { success: false, error: "Identificador de transação inválido." };
+        }
+      }
+    }
+
+    const res = await settlePersonSplits(personParsed.data, transactionId, transactionIds);
     if (res.success) {
       revalidatePath("/", "layout");
     }
@@ -219,6 +240,121 @@ export async function settlePersonSplitsAction(personId: string, transactionId?:
     }
     console.error("Erro em settlePersonSplitsAction:", err);
     return { success: false, error: "Erro interno ao quitar rateio." };
+  }
+}
+
+export async function createPersonDebtAction(
+  payload: Parameters<typeof createPersonDebt>[0]
+) {
+  try {
+    const { user } = await requireAuth();
+
+    const injection = detectInjectionAttempt(payload);
+    if (injection.detected) {
+      await reportActionInjection(user.id, user.email, "createPersonDebtAction", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const parsed = personDebtCreateSchema.safeParse({
+      personId: payload?.personId,
+      title: payload?.title,
+      amount: payload?.amount,
+      dueDate: payload?.dueDate,
+      installmentTotal: payload?.installmentTotal ?? 1,
+      notes: payload?.notes?.trim() ? payload.notes.trim() : undefined,
+    });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Dados inválidos para registrar a dívida.",
+      };
+    }
+
+    const res = await createPersonDebt(parsed.data);
+    if (res.success) {
+      revalidatePath("/", "layout");
+    }
+    return res;
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro em createPersonDebtAction:", err);
+    return { success: false, error: "Erro interno ao registrar dívida." };
+  }
+}
+
+export async function settlePersonDebtAction(
+  debtId: string,
+  scope: "single" | "all" = "single"
+) {
+  try {
+    const { user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ debtId, scope });
+    if (injection.detected) {
+      await reportActionInjection(user.id, user.email, "settlePersonDebtAction", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const idParsed = uuidSchema.safeParse(debtId);
+    if (!idParsed.success) {
+      return { success: false, error: "Identificador de dívida inválido." };
+    }
+
+    const scopeParsed = z.enum(["single", "all"]).safeParse(scope);
+    if (!scopeParsed.success) {
+      return { success: false, error: "Escopo inválido." };
+    }
+
+    const res = await settlePersonDebt(idParsed.data, scopeParsed.data);
+    if (res.success) {
+      revalidatePath("/", "layout");
+    }
+    return res;
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro em settlePersonDebtAction:", err);
+    return { success: false, error: "Erro interno ao quitar dívida." };
+  }
+}
+
+export async function deletePersonDebtAction(
+  debtId: string,
+  scope: "single" | "all" = "single"
+) {
+  try {
+    const { user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ debtId, scope });
+    if (injection.detected) {
+      await reportActionInjection(user.id, user.email, "deletePersonDebtAction", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const idParsed = uuidSchema.safeParse(debtId);
+    if (!idParsed.success) {
+      return { success: false, error: "Identificador de dívida inválido." };
+    }
+
+    const scopeParsed = z.enum(["single", "all"]).safeParse(scope);
+    if (!scopeParsed.success) {
+      return { success: false, error: "Escopo inválido." };
+    }
+
+    const res = await deletePersonDebt(idParsed.data, scopeParsed.data);
+    if (res.success) {
+      revalidatePath("/", "layout");
+    }
+    return res;
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro em deletePersonDebtAction:", err);
+    return { success: false, error: "Erro interno ao excluir dívida." };
   }
 }
 
