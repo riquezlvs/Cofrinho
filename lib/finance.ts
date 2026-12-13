@@ -1481,6 +1481,60 @@ export async function deletePerson(
   }
 }
 
+async function resolveOrCreateCategoryId(
+  supabase: Awaited<ReturnType<typeof requireAuth>>["supabase"],
+  userId: string,
+  opts: {
+    categoryId?: string | null;
+    categoryName?: string;
+    categoryColor?: string;
+    categoryIcon?: string;
+    type?: "income" | "expense";
+  }
+): Promise<string | null> {
+  if (opts.categoryId && uuidSchema.safeParse(opts.categoryId).success) {
+    return opts.categoryId;
+  }
+
+  const trimmedName = opts.categoryName?.trim();
+  if (!trimmedName || trimmedName.toLowerCase() === "geral") {
+    return null;
+  }
+
+  // Busca categoria existente do usuário pelo nome (case-insensitive)
+  const { data: existing } = await supabase
+    .from("categories")
+    .select("id")
+    .eq("user_id", userId)
+    .ilike("name", trimmedName)
+    .limit(1)
+    .maybeSingle();
+
+  if (existing?.id) {
+    return existing.id;
+  }
+
+  // Cria a categoria automaticamente para o usuário no banco
+  const { data: created, error } = await supabase
+    .from("categories")
+    .insert({
+      user_id: userId,
+      name: trimmedName,
+      type: opts.type || "expense",
+      color: opts.categoryColor || "#ccff00",
+      icon: opts.categoryIcon || "tag",
+    })
+    .select("id")
+    .single();
+
+  if (error || !created?.id) {
+    console.error("Erro ao criar categoria automaticamente:", error);
+    return null;
+  }
+
+  return created.id;
+}
+
 export async function createTransaction(payload: {
   description: string;
   amount: number;
@@ -1488,6 +1542,9 @@ export async function createTransaction(payload: {
   paymentMethod: "pix" | "debit" | "credit" | "vr" | "va" | "cash";
   transactionDate: string;
   categoryId?: string;
+  categoryName?: string;
+  categoryColor?: string;
+  categoryIcon?: string;
   accountId?: string;
   creditCardId?: string;
   isFixed?: boolean;
@@ -1570,6 +1627,13 @@ export async function createTransaction(payload: {
     }
 
     const input = parsed.data;
+    const resolvedCategoryId = await resolveOrCreateCategoryId(supabase, user.id, {
+      categoryId: input.categoryId,
+      categoryName: input.categoryName,
+      categoryColor: input.categoryColor,
+      categoryIcon: input.categoryIcon,
+      type: input.type,
+    });
     const tags: string[] = [];
     if (input.incomeType) {
       tags.push(`#${input.incomeType.toLowerCase().replace(/\s+/g, "_")}`);
@@ -1660,7 +1724,7 @@ export async function createTransaction(payload: {
           type: input.type,
           payment_method: input.paymentMethod,
           transaction_date: instDate,
-          category_id: input.categoryId || null,
+          category_id: resolvedCategoryId,
           account_id: input.accountId || null,
           credit_card_id: input.creditCardId || null,
           is_fixed: input.isFixed || false,
@@ -1780,7 +1844,7 @@ export async function createTransaction(payload: {
         type: input.type,
         payment_method: input.paymentMethod,
         transaction_date: dateOnly,
-        category_id: input.categoryId || null,
+        category_id: resolvedCategoryId,
         account_id: input.accountId || null,
         credit_card_id: input.creditCardId || null,
         is_fixed: input.isFixed || false,
@@ -2096,6 +2160,9 @@ export async function updateTransaction(
     description?: string;
     amount?: number;
     categoryId?: string;
+    categoryName?: string;
+    categoryColor?: string;
+    categoryIcon?: string;
     isFixed?: boolean;
     paymentMethod?: string;
     accountId?: string | null;
@@ -2181,7 +2248,7 @@ export async function updateTransaction(
 
     const { data: existingTxMeta, error: fetchErr } = await supabase
       .from("transactions")
-      .select("tags, competence_date, installment_group_id, installment_number, transaction_date, credit_card_id, payment_method")
+      .select("type, tags, competence_date, installment_group_id, installment_number, transaction_date, credit_card_id, payment_method")
       .eq("id", validTxId)
       .eq("user_id", user.id)
       .single();
@@ -2193,7 +2260,18 @@ export async function updateTransaction(
     const payload: Record<string, unknown> = {};
     if (validUpdates.description !== undefined) payload.description = validUpdates.description;
     if (validUpdates.amount !== undefined) payload.amount = validUpdates.amount;
-    if (validUpdates.categoryId !== undefined) payload.category_id = validUpdates.categoryId;
+    if (validUpdates.categoryId !== undefined || validUpdates.categoryName !== undefined) {
+      const resolvedUpdateCategoryId = await resolveOrCreateCategoryId(supabase, user.id, {
+        categoryId: validUpdates.categoryId,
+        categoryName: validUpdates.categoryName,
+        categoryColor: validUpdates.categoryColor,
+        categoryIcon: validUpdates.categoryIcon,
+        type: existingTxMeta.type === "income" ? "income" : "expense",
+      });
+      if (resolvedUpdateCategoryId !== null || validUpdates.categoryId === null) {
+        payload.category_id = resolvedUpdateCategoryId;
+      }
+    }
     if (validUpdates.isFixed !== undefined) payload.is_fixed = validUpdates.isFixed;
     if (validUpdates.paymentMethod !== undefined) payload.payment_method = validUpdates.paymentMethod;
     if (validUpdates.accountId !== undefined) payload.account_id = validUpdates.accountId;

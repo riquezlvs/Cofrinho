@@ -436,6 +436,65 @@ export function computeIncomeVsExpenseSeries(
   });
 }
 
+export function computeWeeklyIncomeVsExpenseSeries(
+  allTransactions: ExtratoTransaction[],
+  expectedIncomes: ExpectedIncome[] = [],
+  now = new Date()
+): IncomeExpensePoint[] {
+  const daily = computeIncomeVsExpenseSeries(allTransactions, "month", expectedIncomes, now);
+  if (daily.length === 0) return [];
+
+  const monthShort = MONTH_SHORTS[now.getMonth()];
+  const weeks: Array<{
+    startDay: number;
+    endDay: number;
+    income: number;
+    expectedIncome: number;
+    expense: number;
+  }> = [];
+
+  for (let i = 0; i < daily.length; i++) {
+    const dayNum = i + 1;
+    const weekIdx = Math.floor((dayNum - 1) / 7);
+    if (!weeks[weekIdx]) {
+      weeks[weekIdx] = {
+        startDay: dayNum,
+        endDay: dayNum,
+        income: 0,
+        expectedIncome: 0,
+        expense: 0,
+      };
+    }
+    weeks[weekIdx].endDay = dayNum;
+    weeks[weekIdx].income += daily[i].income;
+    weeks[weekIdx].expectedIncome += daily[i].expectedIncome;
+    weeks[weekIdx].expense += daily[i].expense;
+  }
+
+  let running = 0;
+  return weeks.map((w, idx) => {
+    const inc = Number(w.income.toFixed(2));
+    const expInc = Number(w.expectedIncome.toFixed(2));
+    const totalInc = Number((inc + expInc).toFixed(2));
+    const exp = Number(w.expense.toFixed(2));
+    const net = Number((totalInc - exp).toFixed(2));
+    running = Number((running + net).toFixed(2));
+    const startPad = String(w.startDay).padStart(2, "0");
+    const endPad = String(w.endDay).padStart(2, "0");
+    return {
+      key: `week-${idx + 1}`,
+      label: `Sem ${idx + 1}`,
+      fullLabel: `Semana ${idx + 1} (${startPad}–${endPad} ${monthShort})`,
+      income: inc,
+      expectedIncome: expInc,
+      totalIncome: totalInc,
+      expense: exp,
+      net,
+      cumulativeNet: running,
+    };
+  });
+}
+
 export interface MonthlyBurnPoint {
   day: number;
   label: string;
@@ -454,6 +513,9 @@ export function computeMonthlyBurnSeries(
   projectedMonthEnd: number;
   dailyAverage: number;
   budgetTarget: number;
+  spentToday: number;
+  idealToday: number;
+  deltaTodayVsIdeal: number;
 } {
   const year = now.getFullYear();
   const month = now.getMonth();
@@ -511,11 +573,18 @@ export function computeMonthlyBurnSeries(
     }
   }
 
+  const idealToday = Number(((budgetTarget / daysInMonth) * currentDay).toFixed(2));
+  const spentToday = Number(totalSoFar.toFixed(2));
+  const deltaTodayVsIdeal = Number((spentToday - idealToday).toFixed(2));
+
   return {
     points,
     projectedMonthEnd,
     dailyAverage: Number(dailyAverage.toFixed(2)),
     budgetTarget: Number(budgetTarget.toFixed(2)),
+    spentToday,
+    idealToday,
+    deltaTodayVsIdeal,
   };
 }
 

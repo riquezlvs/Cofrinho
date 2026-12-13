@@ -2,9 +2,11 @@
 
 import React, { useMemo, useState } from "react";
 import {
+  Area,
+  AreaChart,
   Bar,
+  BarChart,
   CartesianGrid,
-  ComposedChart,
   Line,
   ReferenceLine,
   ResponsiveContainer,
@@ -36,7 +38,12 @@ import {
   WhatIfScenario,
 } from "@/lib/timeMachine";
 import { formatCompactBRL, formatCurrencyBRL } from "@/lib/desktopAnalytics";
-import { DesktopChartCard, DesktopChartTooltip } from "./DesktopChartCard";
+import {
+  ChartLegend,
+  ChartLegendItem,
+  DesktopChartCard,
+  DesktopChartTooltip,
+} from "./DesktopChartCard";
 import { ChartMetric } from "@/components/finance/simulator/SimulatorProjectionTab";
 import { SimulatorIncomesTab } from "@/components/finance/simulator/SimulatorIncomesTab";
 import {
@@ -118,6 +125,7 @@ export function DesktopTimeMachineView({
   isPrivacyHidden,
 }: DesktopTimeMachineViewProps) {
   const [showAssumptions, setShowAssumptions] = useState(false);
+  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
 
   const hasActiveScenarios = projection.activeScenarioCount > 0;
   const safeIndex = Math.min(
@@ -163,6 +171,14 @@ export function DesktopTimeMachineView({
         variaveis: Number(
           (hasActiveScenarios ? m.simulatedVariableCosts : m.variableCosts).toFixed(2)
         ),
+        totalCosts: Number(
+          (
+            (hasActiveScenarios ? m.simulatedCardBills : m.cardBills) +
+            (hasActiveScenarios ? m.simulatedFixedCosts : m.fixedCosts) +
+            (hasActiveScenarios ? m.simulatedVariableCosts : m.variableCosts)
+          ).toFixed(2)
+        ),
+        deltaSim: Number((simValue - baseValue).toFixed(2)),
       };
     });
   }, [projection.months, chartMetric, hasActiveScenarios]);
@@ -175,6 +191,37 @@ export function DesktopTimeMachineView({
       : chartMetric === "cardBills"
       ? "Faturas"
       : "Livre Seguro";
+
+  const simLegendItems: ChartLegendItem[] =
+    chartMetric === "cardBills"
+      ? [
+          { key: "faturas", label: "Faturas & Parcelas", color: "#38bdf8", variant: "bar" },
+          { key: "fixos", label: "Custos Fixos", color: "#a78bfa", variant: "bar" },
+          { key: "variaveis", label: "Variáveis", color: "#fb7185", variant: "bar" },
+        ]
+      : hasActiveScenarios
+      ? [
+          { key: "simulado", label: `${metricLabel} (Simulado)`, color: "#ccff00", variant: "line" },
+          { key: "base", label: `${metricLabel} (Base)`, color: "#94a3b8", variant: "dashed" },
+          ...(chartMetric === "netBalance" && projection.minReserveTarget > 0
+            ? [{ key: "reserve", label: "Reserva Mínima", color: "#fbbf24", variant: "dashed" as const }]
+            : []),
+        ]
+      : [
+          { key: "base", label: metricLabel, color: "#ccff00", variant: "line" },
+          ...(chartMetric === "netBalance" && projection.minReserveTarget > 0
+            ? [{ key: "reserve", label: "Reserva Mínima", color: "#fbbf24", variant: "dashed" as const }]
+            : []),
+        ];
+
+  const toggleSimLegend = (k: string) => {
+    setHiddenSeries((prev) => {
+      const next = new Set(prev);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+  };
 
   const renderInteractiveProjectionChart = (heightClass = "h-[330px]") => (
     <DesktopChartCard
@@ -304,78 +351,190 @@ export function DesktopTimeMachineView({
         </div>
       )}
 
+      <ChartLegend
+        items={simLegendItems}
+        hiddenKeys={hiddenSeries}
+        onToggleKey={toggleSimLegend}
+        className="mb-3"
+      />
+
       <div className={`w-full ${heightClass}`}>
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart
-            data={chartData}
-            margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
-            onClick={(state) => {
-              if (state && typeof state.activeTooltipIndex === "number") {
-                onSelectMonthIndex(state.activeTooltipIndex);
-              }
-            }}
-          >
-            <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
-            <XAxis
-              dataKey="label"
-              tick={{ fill: "#a1a1aa", fontSize: 11 }}
-              axisLine={false}
-              tickLine={false}
-            />
-            <YAxis
-              tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
-              tick={{ fill: "#a1a1aa", fontSize: 11 }}
-              axisLine={false}
-              tickLine={false}
-              width={70}
-            />
-            <Tooltip
-              content={<DesktopChartTooltip isPrivacyHidden={isPrivacyHidden} />}
-              cursor={{ fill: "rgba(255,255,255,0.04)" }}
-            />
-            <ReferenceLine y={0} stroke="rgba(255,255,255,0.14)" />
-            {chartMetric === "netBalance" && projection.minReserveTarget > 0 && (
-              <ReferenceLine
-                y={projection.minReserveTarget}
-                stroke="#fbbf24"
-                strokeDasharray="4 4"
+          {chartMetric === "cardBills" ? (
+            <BarChart
+              data={chartData}
+              margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+              onClick={(state) => {
+                if (state && typeof state.activeTooltipIndex === "number") {
+                  onSelectMonthIndex(state.activeTooltipIndex);
+                }
+              }}
+            >
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke="rgba(255,255,255,0.06)"
+                vertical={false}
               />
-            )}
-            <Bar
-              dataKey="faturas"
-              name="Faturas & Parcelas"
-              stackId="out"
-              fill="rgba(56, 189, 248, 0.45)"
-              maxBarSize={24}
-            />
-            <Bar
-              dataKey="fixos"
-              name="Custos Fixos"
-              stackId="out"
-              fill="rgba(167, 139, 250, 0.45)"
-              radius={[4, 4, 0, 0]}
-              maxBarSize={24}
-            />
-            <Line
-              type="monotone"
-              dataKey="base"
-              name={hasActiveScenarios ? `${metricLabel} (Base)` : metricLabel}
-              stroke={hasActiveScenarios ? "#94a3b8" : "#ccff00"}
-              strokeDasharray={hasActiveScenarios ? "5 5" : undefined}
-              strokeWidth={2.5}
-              dot={{ r: 3.5, fill: hasActiveScenarios ? "#94a3b8" : "#ccff00" }}
-            />
-            {hasActiveScenarios && (
-              <Line
-                type="monotone"
-                dataKey="simulado"
-                name={`${metricLabel} (Simulado)`}
-                stroke="#ccff00"
-                strokeWidth={2.8}
-                dot={{ r: 4, fill: "#ccff00" }}
+              <XAxis
+                dataKey="label"
+                tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
               />
-            )}
-          </ComposedChart>
+              <YAxis
+                tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
+                tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+                width={70}
+              />
+              <Tooltip
+                content={
+                  <DesktopChartTooltip
+                    isPrivacyHidden={isPrivacyHidden}
+                    footerRenderer={(row) => ({
+                      label: "Total de custos",
+                      value: Number(row.totalCosts ?? 0),
+                      tone: "neutral",
+                    })}
+                  />
+                }
+                cursor={{ fill: "rgba(255,255,255,0.04)" }}
+              />
+              {!hiddenSeries.has("faturas") && (
+                <Bar
+                  dataKey="faturas"
+                  name="Faturas & Parcelas"
+                  stackId="out"
+                  fill="#38bdf8"
+                  maxBarSize={28}
+                />
+              )}
+              {!hiddenSeries.has("fixos") && (
+                <Bar
+                  dataKey="fixos"
+                  name="Custos Fixos"
+                  stackId="out"
+                  fill="#a78bfa"
+                  maxBarSize={28}
+                />
+              )}
+              {!hiddenSeries.has("variaveis") && (
+                <Bar
+                  dataKey="variaveis"
+                  name="Variáveis"
+                  stackId="out"
+                  fill="#fb7185"
+                  radius={[4, 4, 0, 0]}
+                  maxBarSize={28}
+                />
+              )}
+            </BarChart>
+          ) : (
+            <AreaChart
+              data={chartData}
+              margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+              onClick={(state) => {
+                if (state && typeof state.activeTooltipIndex === "number") {
+                  onSelectMonthIndex(state.activeTooltipIndex);
+                }
+              }}
+            >
+              <defs>
+                <linearGradient id="desktopSimPrimaryGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#ccff00" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#ccff00" stopOpacity={0.0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke="rgba(255,255,255,0.06)"
+                vertical={false}
+              />
+              <XAxis
+                dataKey="label"
+                tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <YAxis
+                tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
+                tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+                width={70}
+              />
+              <Tooltip
+                content={
+                  <DesktopChartTooltip
+                    isPrivacyHidden={isPrivacyHidden}
+                    hideZeroRows={false}
+                    footerRenderer={(row) => {
+                      if (!hasActiveScenarios) return null;
+                      const delta = Number(row.deltaSim ?? 0);
+                      return {
+                        label: "Impacto do cenário",
+                        value: delta,
+                        showSign: true,
+                        tone: delta >= 0 ? "positive" : "negative",
+                      };
+                    }}
+                  />
+                }
+                cursor={{ stroke: "rgba(204,255,0,0.35)", strokeDasharray: "3 3" }}
+              />
+              <ReferenceLine y={0} stroke="rgba(255,255,255,0.14)" strokeDasharray="3 3" />
+              {chartMetric === "netBalance" &&
+                projection.minReserveTarget > 0 &&
+                !hiddenSeries.has("reserve") && (
+                  <ReferenceLine
+                    y={projection.minReserveTarget}
+                    stroke="#fbbf24"
+                    strokeDasharray="4 4"
+                  />
+                )}
+              {!hasActiveScenarios ? (
+                !hiddenSeries.has("base") && (
+                  <Area
+                    type="monotone"
+                    dataKey="base"
+                    name={metricLabel}
+                    stroke="#ccff00"
+                    strokeWidth={2.6}
+                    fill="url(#desktopSimPrimaryGrad)"
+                    dot={{ r: 3.5, fill: "#ccff00", strokeWidth: 0 }}
+                    activeDot={{ r: 5, fill: "#ccff00", stroke: "#000", strokeWidth: 2 }}
+                  />
+                )
+              ) : (
+                <>
+                  {!hiddenSeries.has("base") && (
+                    <Line
+                      type="monotone"
+                      dataKey="base"
+                      name={`${metricLabel} (Base)`}
+                      stroke="#94a3b8"
+                      strokeDasharray="5 5"
+                      strokeWidth={2}
+                      dot={false}
+                    />
+                  )}
+                  {!hiddenSeries.has("simulado") && (
+                    <Area
+                      type="monotone"
+                      dataKey="simulado"
+                      name={`${metricLabel} (Simulado)`}
+                      stroke="#ccff00"
+                      strokeWidth={2.6}
+                      fill="url(#desktopSimPrimaryGrad)"
+                      dot={{ r: 3.5, fill: "#ccff00", strokeWidth: 0 }}
+                      activeDot={{ r: 5, fill: "#ccff00", stroke: "#000", strokeWidth: 2 }}
+                    />
+                  )}
+                </>
+              )}
+            </AreaChart>
+          )}
         </ResponsiveContainer>
       </div>
 

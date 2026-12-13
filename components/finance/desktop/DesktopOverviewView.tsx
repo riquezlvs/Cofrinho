@@ -8,7 +8,6 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
-  ComposedChart,
   Line,
   Pie,
   PieChart,
@@ -54,6 +53,7 @@ import {
   computeMonthlyBurnSeries,
   computeTopMerchants,
   computeWeekdaySpendingSeries,
+  computeWeeklyIncomeVsExpenseSeries,
   formatCompactBRL,
   formatCurrencyBRL,
 } from "@/lib/desktopAnalytics";
@@ -61,7 +61,12 @@ import { buildTwelveMonthProjection } from "@/lib/timeMachine";
 import { computePeopleDebtSummary } from "@/lib/peopleSummary";
 import { PredictiveAlert } from "@/lib/wrappedAndAlerts";
 import { TransactionIcon } from "@/components/finance/TransactionIcon";
-import { DesktopChartCard, DesktopChartTooltip } from "./DesktopChartCard";
+import {
+  ChartLegend,
+  ChartLegendItem,
+  DesktopChartCard,
+  DesktopChartTooltip,
+} from "./DesktopChartCard";
 import { DesktopNavSection } from "./types";
 
 export interface DesktopOverviewViewProps {
@@ -87,6 +92,13 @@ export interface DesktopOverviewViewProps {
   onOpenAlerts: () => void;
 }
 
+function toggleKeyInSet(prev: Set<string>, key: string): Set<string> {
+  const next = new Set(prev);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  return next;
+}
+
 export function DesktopOverviewView({
   dashboardData,
   allTransactions,
@@ -105,6 +117,12 @@ export function DesktopOverviewView({
   onSelectTransaction,
   onOpenAlerts,
 }: DesktopOverviewViewProps) {
+  const [flowChartMode, setFlowChartMode] = useState<"bars" | "balance">("bars");
+  const [monthGranularity, setMonthGranularity] = useState<"weekly" | "daily">("weekly");
+  const [hiddenFlowKeys, setHiddenFlowKeys] = useState<Set<string>>(() => new Set());
+  const [hiddenBurnKeys, setHiddenBurnKeys] = useState<Set<string>>(() => new Set());
+  const [projChartMode, setProjChartMode] = useState<"balance" | "costs">("balance");
+  const [hiddenProjKeys, setHiddenProjKeys] = useState<Set<string>>(() => new Set());
   const [weekdayMode, setWeekdayMode] = useState<"weekday" | "merchants">("weekday");
   const [quickHubTab, setQuickHubTab] = useState<"subscriptions" | "people" | "alerts">(
     "subscriptions"
@@ -116,9 +134,16 @@ export function DesktopOverviewView({
     [dashboardData, allTransactions, period, expectedIncomes]
   );
 
-  const incomeVsExpense = useMemo(
-    () => computeIncomeVsExpenseSeries(allTransactions, period, expectedIncomes),
-    [allTransactions, period, expectedIncomes]
+  const incomeVsExpense = useMemo(() => {
+    if (period === "month" && monthGranularity === "weekly") {
+      return computeWeeklyIncomeVsExpenseSeries(allTransactions, expectedIncomes);
+    }
+    return computeIncomeVsExpenseSeries(allTransactions, period, expectedIncomes);
+  }, [allTransactions, period, monthGranularity, expectedIncomes]);
+
+  const hasExpectedInFlow = useMemo(
+    () => incomeVsExpense.some((p) => p.expectedIncome > 0),
+    [incomeVsExpense]
   );
 
   const burnData = useMemo(
@@ -136,10 +161,38 @@ export function DesktopOverviewView({
     [allTransactions, allCategories, period]
   );
 
+  // Agrupa categorias pequenas (7ª em diante) em "Outros" para manter o Donut limpo
+  const donutCategories = useMemo(() => {
+    if (categoryBreakdown.length <= 6) return categoryBreakdown;
+    const top = categoryBreakdown.slice(0, 5);
+    const rest = categoryBreakdown.slice(5);
+    const restAmount = Number(rest.reduce((s, c) => s + c.amount, 0).toFixed(2));
+    const restPct = Number(rest.reduce((s, c) => s + c.percentage, 0).toFixed(1));
+    const restCount = rest.reduce((s, c) => s + c.count, 0);
+    return [
+      ...top,
+      {
+        id: "__others__",
+        name: "Outros",
+        color: "#52525b",
+        amount: restAmount,
+        percentage: restPct,
+        count: restCount,
+      },
+    ];
+  }, [categoryBreakdown]);
+
   const weekdaySeries = useMemo(
     () => computeWeekdaySpendingSeries(allTransactions, period),
     [allTransactions, period]
   );
+
+  const peakWeekday = useMemo(() => {
+    return weekdaySeries.reduce(
+      (best, cur) => (cur.total > best.total ? cur : best),
+      weekdaySeries[0] || { label: "—", total: 0, average: 0, count: 0, dayIndex: 0 }
+    );
+  }, [weekdaySeries]);
 
   const topMerchants = useMemo(
     () => computeTopMerchants(allTransactions, period, 6),
@@ -180,7 +233,9 @@ export function DesktopOverviewView({
         faturas: Number(m.cardBills.toFixed(2)),
         fixos: Number(m.fixedCosts.toFixed(2)),
         variaveis: Number(m.variableCosts.toFixed(2)),
+        totalCosts: Number((m.cardBills + m.fixedCosts + m.variableCosts).toFixed(2)),
         saldo: Number(m.netBalance.toFixed(2)),
+        livre: Number(m.safeToSpend.toFixed(2)),
       })),
     [projection.months]
   );
@@ -205,6 +260,45 @@ export function DesktopOverviewView({
 
   const blurClass = isPrivacyHidden ? "balance-blur" : "";
   const totalCategorySpent = categoryBreakdown.reduce((sum, c) => sum + c.amount, 0);
+  const activeDonutItem =
+    activeCategoryIdx !== null ? donutCategories[activeCategoryIdx] ?? null : null;
+
+  const flowLegendItems: ChartLegendItem[] = useMemo(() => {
+    if (flowChartMode === "balance") {
+      return [{ key: "cumulativeNet", label: "Saldo Acumulado", color: "#ccff00", variant: "line" }];
+    }
+    const items: ChartLegendItem[] = [
+      { key: "income", label: "Receitas", color: "#52e374", variant: "bar" },
+    ];
+    if (hasExpectedInFlow) {
+      items.push({
+        key: "expectedIncome",
+        label: "Renda Prevista",
+        color: "rgba(82, 227, 116, 0.45)",
+        variant: "bar",
+      });
+    }
+    items.push({ key: "expense", label: "Despesas", color: "#f2545b", variant: "bar" });
+    return items;
+  }, [flowChartMode, hasExpectedInFlow]);
+
+  const burnLegendItems: ChartLegendItem[] = [
+    { key: "actual", label: "Gasto Real", color: "#ccff00", variant: "line" },
+    { key: "ideal", label: "Meta Ideal", color: "#71717a", variant: "dashed" },
+    { key: "projected", label: "Projeção do Mês", color: "#fb7185", variant: "dashed" },
+  ];
+
+  const projLegendItems: ChartLegendItem[] =
+    projChartMode === "balance"
+      ? [
+          { key: "saldo", label: "Saldo Projetado", color: "#ccff00", variant: "line" },
+          { key: "livre", label: "Livre Seguro", color: "#38bdf8", variant: "dashed" },
+        ]
+      : [
+          { key: "faturas", label: "Faturas & Parcelas", color: "#38bdf8", variant: "bar" },
+          { key: "fixos", label: "Custos Fixos", color: "#a78bfa", variant: "bar" },
+          { key: "variaveis", label: "Variáveis", color: "#fb7185", variant: "bar" },
+        ];
 
   return (
     <div className="w-full max-w-[1680px] mx-auto px-5 lg:px-7 py-6 space-y-6">
@@ -356,9 +450,7 @@ export function DesktopOverviewView({
             {formatCurrencyBRL(kpis.safeToSpend)}
           </div>
           <div className="mt-2 flex items-center justify-between text-[11px] text-zinc-400">
-            <span className={blurClass}>
-              {formatCompactBRL(kpis.dailyFree)}/dia
-            </span>
+            <span className={blurClass}>{formatCompactBRL(kpis.dailyFree)}/dia</span>
             <span
               className={`font-semibold tabular-nums ${
                 kpis.savingsRatePct >= 0 ? "text-emerald-400" : "text-rose-400"
@@ -370,119 +462,251 @@ export function DesktopOverviewView({
         </button>
       </div>
 
-      {/* ROW 2: RECEITAS VS DESPESAS (8 cols) + CATEGORIAS DONUT (4 cols) */}
+      {/* ROW 2: RECEITAS VS DESPESAS / SALDO (8 cols) + CATEGORIAS DONUT (4 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <DesktopChartCard
-          title="Evolução Financeira — Receitas, Despesas & Saldo"
-          subtitle={`Período: ${DESKTOP_PERIOD_LABELS[period]} • Clique em Fluxo de Caixa para detalhamento completo`}
-          className="lg:col-span-8 min-h-[370px]"
-          action={
-            <button
-              type="button"
-              onClick={() => onNavigateSection("fluxo")}
-              className="text-xs font-semibold text-zinc-400 hover:text-[#ccff00] flex items-center gap-1 cursor-pointer transition-colors"
+          title={
+            flowChartMode === "bars"
+              ? "Receitas vs Despesas"
+              : "Evolução do Saldo Acumulado"
+          }
+          subtitle={`Período: ${DESKTOP_PERIOD_LABELS[period]} • Clique na legenda para filtrar séries`}
+          summary={
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${
+                kpis.periodNet >= 0
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : "bg-rose-500/15 text-rose-300"
+              } ${blurClass}`}
             >
-              Fluxo completo <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+              {kpis.periodNet >= 0 ? "Superávit" : "Déficit"}{" "}
+              {formatCurrencyBRL(kpis.periodNet, true)}
+            </span>
+          }
+          className="lg:col-span-8 min-h-[380px]"
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              {period === "month" && (
+                <div className="flex items-center p-0.5 rounded-lg bg-white/[0.05] border border-white/[0.08] text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setMonthGranularity("weekly")}
+                    className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                      monthGranularity === "weekly"
+                        ? "bg-white/15 text-white"
+                        : "text-zinc-400 hover:text-white"
+                    }`}
+                  >
+                    Semanal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMonthGranularity("daily")}
+                    className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                      monthGranularity === "daily"
+                        ? "bg-white/15 text-white"
+                        : "text-zinc-400 hover:text-white"
+                    }`}
+                  >
+                    Diário
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center p-0.5 rounded-lg bg-white/[0.05] border border-white/[0.08] text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setFlowChartMode("bars")}
+                  className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                    flowChartMode === "bars"
+                      ? "bg-white text-black"
+                      : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  Receitas × Despesas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFlowChartMode("balance")}
+                  className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                    flowChartMode === "balance"
+                      ? "bg-white text-black"
+                      : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  Saldo Acumulado
+                </button>
+              </div>
+            </div>
           }
         >
-          <div className="w-full h-[285px]">
+          <ChartLegend
+            items={flowLegendItems}
+            hiddenKeys={hiddenFlowKeys}
+            onToggleKey={(k) => setHiddenFlowKeys((prev) => toggleKeyInSet(prev, k))}
+            className="mb-3"
+          />
+
+          <div className="w-full h-[270px]">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart
-                data={incomeVsExpense}
-                margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fill: "#a1a1aa", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <YAxis
-                  tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
-                  tick={{ fill: "#a1a1aa", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  width={68}
-                />
-                <Tooltip
-                  content={<DesktopChartTooltip isPrivacyHidden={isPrivacyHidden} />}
-                  cursor={{ fill: "rgba(255,255,255,0.04)" }}
-                />
-                <ReferenceLine y={0} stroke="rgba(255,255,255,0.12)" />
-                <Bar
-                  dataKey="income"
-                  name="Receitas Realizadas"
-                  stackId="inc"
-                  fill="#52e374"
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={24}
-                />
-                <Bar
-                  dataKey="expectedIncome"
-                  name="Renda Prevista"
-                  stackId="inc"
-                  fill="rgba(82, 227, 116, 0.38)"
-                  radius={[5, 5, 0, 0]}
-                  maxBarSize={24}
-                />
-                <Bar
-                  dataKey="expense"
-                  name="Despesas"
-                  fill="#f2545b"
-                  radius={[5, 5, 0, 0]}
-                  maxBarSize={24}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="cumulativeNet"
-                  name="Saldo Acumulado"
-                  stroke="#ccff00"
-                  strokeWidth={2.5}
-                  dot={{ r: 3, fill: "#ccff00", strokeWidth: 0 }}
-                  activeDot={{ r: 5, fill: "#ccff00", stroke: "#000", strokeWidth: 2 }}
-                />
-              </ComposedChart>
+              {flowChartMode === "bars" ? (
+                <BarChart
+                  data={incomeVsExpense}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                  barGap={4}
+                >
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="rgba(255,255,255,0.06)"
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
+                    tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={68}
+                  />
+                  <Tooltip
+                    content={
+                      <DesktopChartTooltip
+                        isPrivacyHidden={isPrivacyHidden}
+                        footerRenderer={(row) => {
+                          const net = Number(row.net ?? 0);
+                          return {
+                            label: "Saldo do período",
+                            value: net,
+                            showSign: true,
+                            tone: net >= 0 ? "positive" : "negative",
+                          };
+                        }}
+                      />
+                    }
+                    cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                  />
+                  {!hiddenFlowKeys.has("income") && (
+                    <Bar
+                      dataKey="income"
+                      name="Receitas"
+                      stackId="inc"
+                      fill="#52e374"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={28}
+                    />
+                  )}
+                  {hasExpectedInFlow && !hiddenFlowKeys.has("expectedIncome") && (
+                    <Bar
+                      dataKey="expectedIncome"
+                      name="Renda Prevista"
+                      stackId="inc"
+                      fill="rgba(82, 227, 116, 0.4)"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={28}
+                    />
+                  )}
+                  {!hiddenFlowKeys.has("expense") && (
+                    <Bar
+                      dataKey="expense"
+                      name="Despesas"
+                      fill="#f2545b"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={28}
+                    />
+                  )}
+                </BarChart>
+              ) : (
+                <AreaChart
+                  data={incomeVsExpense}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id="overviewCumNetGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#ccff00" stopOpacity={0.32} />
+                      <stop offset="95%" stopColor="#ccff00" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="rgba(255,255,255,0.06)"
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
+                    tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={68}
+                  />
+                  <Tooltip
+                    content={<DesktopChartTooltip isPrivacyHidden={isPrivacyHidden} hideZeroRows={false} />}
+                    cursor={{ stroke: "rgba(204,255,0,0.35)", strokeDasharray: "3 3" }}
+                  />
+                  <ReferenceLine y={0} stroke="rgba(255,255,255,0.16)" strokeDasharray="3 3" />
+                  <Area
+                    type="monotone"
+                    dataKey="cumulativeNet"
+                    name="Saldo Acumulado"
+                    stroke="#ccff00"
+                    strokeWidth={2.5}
+                    fill="url(#overviewCumNetGrad)"
+                    dot={{ r: 3, fill: "#ccff00", strokeWidth: 0 }}
+                    activeDot={{ r: 5, fill: "#ccff00", stroke: "#000", strokeWidth: 2 }}
+                  />
+                </AreaChart>
+              )}
             </ResponsiveContainer>
           </div>
         </DesktopChartCard>
 
+        {/* Donut de Categorias */}
         <DesktopChartCard
           title="Distribuição por Categoria"
           subtitle="Clique em uma categoria para filtrar no extrato"
-          className="lg:col-span-4 min-h-[370px]"
+          className="lg:col-span-4 min-h-[380px]"
         >
-          {categoryBreakdown.length === 0 ? (
+          {donutCategories.length === 0 ? (
             <div className="flex-1 flex items-center justify-center text-xs text-zinc-500">
               Sem despesas registradas neste período.
             </div>
           ) : (
             <div className="flex-1 flex flex-col justify-between gap-3">
-              <div className="relative w-full h-[185px]">
+              <div className="relative w-full h-[195px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
-                      data={categoryBreakdown.slice(0, 7)}
+                      data={donutCategories}
                       dataKey="amount"
                       nameKey="name"
                       cx="50%"
                       cy="50%"
-                      innerRadius={56}
-                      outerRadius={82}
+                      innerRadius={60}
+                      outerRadius={86}
                       paddingAngle={2.5}
                       stroke="rgba(0,0,0,0.45)"
                       strokeWidth={2}
                       onMouseEnter={(_, idx) => setActiveCategoryIdx(idx)}
                       onMouseLeave={() => setActiveCategoryIdx(null)}
-                      onClick={(entry) => {
-                        if (entry?.name) {
-                          onOpenExtratoFiltered({ categoryName: String(entry.name) });
+                      onClick={(_, idx) => {
+                        const cat = donutCategories[idx];
+                        if (cat && cat.id !== "__others__") {
+                          onOpenExtratoFiltered({ categoryName: cat.name });
                         }
                       }}
                       className="cursor-pointer outline-none"
                     >
-                      {categoryBreakdown.slice(0, 7).map((cat, idx) => (
+                      {donutCategories.map((cat, idx) => (
                         <Cell
                           key={cat.id}
                           fill={cat.color}
@@ -497,27 +721,41 @@ export function DesktopOverviewView({
                     />
                   </PieChart>
                 </ResponsiveContainer>
-                {/* Center label */}
-                <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center">
-                  <span className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">
-                    Total
+
+                {/* Centro interativo: mostra categoria em hover ou Total */}
+                <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center px-8 text-center">
+                  <span className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold truncate max-w-[110px]">
+                    {activeDonutItem ? activeDonutItem.name : "Total"}
                   </span>
                   <span className={`text-sm font-extrabold text-white tabular-nums ${blurClass}`}>
-                    {formatCompactBRL(totalCategorySpent)}
+                    {formatCompactBRL(
+                      activeDonutItem ? activeDonutItem.amount : totalCategorySpent
+                    )}
                   </span>
+                  {activeDonutItem && (
+                    <span className="text-[10px] font-bold text-[#ccff00] tabular-nums">
+                      {activeDonutItem.percentage}%
+                    </span>
+                  )}
                 </div>
               </div>
 
               {/* Interactive Legend List */}
-              <div className="space-y-1.5 max-h-[118px] overflow-y-auto pr-1">
-                {categoryBreakdown.slice(0, 6).map((cat, idx) => (
+              <div className="space-y-1 max-h-[126px] overflow-y-auto pr-1">
+                {donutCategories.map((cat, idx) => (
                   <button
                     key={cat.id}
                     type="button"
                     onMouseEnter={() => setActiveCategoryIdx(idx)}
                     onMouseLeave={() => setActiveCategoryIdx(null)}
-                    onClick={() => onOpenExtratoFiltered({ categoryName: cat.name })}
-                    className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-lg hover:bg-white/[0.06] text-xs cursor-pointer transition-colors"
+                    onClick={() => {
+                      if (cat.id !== "__others__") {
+                        onOpenExtratoFiltered({ categoryName: cat.name });
+                      }
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                      activeCategoryIdx === idx ? "bg-white/[0.08]" : "hover:bg-white/[0.05]"
+                    }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <span
@@ -543,15 +781,35 @@ export function DesktopOverviewView({
       {/* ROW 3: RITMO DO MÊS VS ORÇAMENTO (6 cols) + PROJEÇÃO 6 MESES (6 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <DesktopChartCard
-          title="Ritmo de Gastos do Mês vs Orçamento Ideal"
-          subtitle={`Média diária: ${
+          title="Ritmo de Gastos do Mês"
+          subtitle={`Média: ${
             isPrivacyHidden ? "••••" : formatCurrencyBRL(burnData.dailyAverage)
-          } • Projeção de fechamento: ${
+          }/dia • Fechamento est.: ${
             isPrivacyHidden ? "••••" : formatCurrencyBRL(burnData.projectedMonthEnd)
           }`}
-          className="lg:col-span-6 min-h-[320px]"
+          summary={
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${
+                burnData.deltaTodayVsIdeal <= 0
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : "bg-rose-500/15 text-rose-300"
+              } ${blurClass}`}
+            >
+              {burnData.deltaTodayVsIdeal <= 0
+                ? `${formatCompactBRL(Math.abs(burnData.deltaTodayVsIdeal))} abaixo da meta`
+                : `${formatCompactBRL(burnData.deltaTodayVsIdeal)} acima da meta`}
+            </span>
+          }
+          className="lg:col-span-6 min-h-[340px]"
         >
-          <div className="w-full h-[240px]">
+          <ChartLegend
+            items={burnLegendItems}
+            hiddenKeys={hiddenBurnKeys}
+            onToggleKey={(k) => setHiddenBurnKeys((prev) => toggleKeyInSet(prev, k))}
+            className="mb-3"
+          />
+
+          <div className="w-full h-[230px]">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart
                 data={burnData.points}
@@ -559,11 +817,15 @@ export function DesktopOverviewView({
               >
                 <defs>
                   <linearGradient id="burnActualGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#ccff00" stopOpacity={0.35} />
+                    <stop offset="5%" stopColor="#ccff00" stopOpacity={0.32} />
                     <stop offset="95%" stopColor="#ccff00" stopOpacity={0.0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke="rgba(255,255,255,0.06)"
+                  vertical={false}
+                />
                 <XAxis
                   dataKey="day"
                   tick={{ fill: "#a1a1aa", fontSize: 11 }}
@@ -582,111 +844,236 @@ export function DesktopOverviewView({
                     <DesktopChartTooltip
                       isPrivacyHidden={isPrivacyHidden}
                       labelFormatter={(l) => `Dia ${l} do mês`}
+                      footerRenderer={(row) => {
+                        const actual = row.actual as number | null;
+                        const ideal = Number(row.ideal ?? 0);
+                        if (actual === null || actual === undefined) return null;
+                        const diff = actual - ideal;
+                        return {
+                          label: diff <= 0 ? "Abaixo da meta" : "Acima da meta",
+                          value: Math.abs(diff),
+                          tone: diff <= 0 ? "positive" : "negative",
+                        };
+                      }}
                     />
                   }
                 />
-                <Line
-                  type="monotone"
-                  dataKey="ideal"
-                  name="Ritmo Ideal"
-                  stroke="#71717a"
-                  strokeDasharray="5 5"
-                  strokeWidth={1.8}
-                  dot={false}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="actual"
-                  name="Gasto Real Acumulado"
-                  stroke="#ccff00"
-                  strokeWidth={2.5}
-                  fill="url(#burnActualGrad)"
-                  connectNulls={false}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="projected"
-                  name="Projeção Linear"
-                  stroke="#fb7185"
-                  strokeDasharray="4 4"
-                  strokeWidth={2}
-                  dot={false}
-                  connectNulls={false}
-                />
+                {!hiddenBurnKeys.has("ideal") && (
+                  <Line
+                    type="monotone"
+                    dataKey="ideal"
+                    name="Meta Ideal"
+                    stroke="#71717a"
+                    strokeDasharray="5 5"
+                    strokeWidth={1.8}
+                    dot={false}
+                  />
+                )}
+                {!hiddenBurnKeys.has("actual") && (
+                  <Area
+                    type="monotone"
+                    dataKey="actual"
+                    name="Gasto Real"
+                    stroke="#ccff00"
+                    strokeWidth={2.5}
+                    fill="url(#burnActualGrad)"
+                    connectNulls={false}
+                  />
+                )}
+                {!hiddenBurnKeys.has("projected") && (
+                  <Line
+                    type="monotone"
+                    dataKey="projected"
+                    name="Projeção"
+                    stroke="#fb7185"
+                    strokeDasharray="4 4"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls={false}
+                  />
+                )}
               </AreaChart>
             </ResponsiveContainer>
           </div>
         </DesktopChartCard>
 
+        {/* Projeção Futura 6 Meses (Escalas Separadas: Saldo Projetado vs Composição de Custos) */}
         <DesktopChartCard
-          title="Projeção Futura (Próximos 6 Meses)"
-          subtitle="Faturas, custos fixos, variáveis e saldo líquido projetado"
-          className="lg:col-span-6 min-h-[320px]"
+          title={
+            projChartMode === "balance"
+              ? "Projeção de Saldo (6 Meses)"
+              : "Composição de Custos Futuros (6 Meses)"
+          }
+          subtitle="Alterne entre trajetória de saldo e custos empilhados"
+          className="lg:col-span-6 min-h-[340px]"
           action={
-            <button
-              type="button"
-              onClick={() => onNavigateSection("simulador")}
-              className="text-xs font-semibold text-zinc-400 hover:text-[#ccff00] flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <Clock className="w-3.5 h-3.5" /> Simulador
-            </button>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center p-0.5 rounded-lg bg-white/[0.05] border border-white/[0.08] text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setProjChartMode("balance")}
+                  className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                    projChartMode === "balance"
+                      ? "bg-white text-black"
+                      : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  Saldo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProjChartMode("costs")}
+                  className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                    projChartMode === "costs"
+                      ? "bg-white text-black"
+                      : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  Custos
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateSection("simulador")}
+                className="text-xs font-semibold text-zinc-400 hover:text-[#ccff00] flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Clock className="w-3.5 h-3.5" /> Simulador
+              </button>
+            </div>
           }
         >
-          <div className="w-full h-[240px]">
+          <ChartLegend
+            items={projLegendItems}
+            hiddenKeys={hiddenProjKeys}
+            onToggleKey={(k) => setHiddenProjKeys((prev) => toggleKeyInSet(prev, k))}
+            className="mb-3"
+          />
+
+          <div className="w-full h-[230px]">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart
-                data={projectionChartData}
-                margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fill: "#a1a1aa", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <YAxis
-                  tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
-                  tick={{ fill: "#a1a1aa", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  width={68}
-                />
-                <Tooltip
-                  content={<DesktopChartTooltip isPrivacyHidden={isPrivacyHidden} />}
-                  cursor={{ fill: "rgba(255,255,255,0.04)" }}
-                />
-                <Bar
-                  dataKey="faturas"
-                  name="Faturas & Parcelas"
-                  stackId="cost"
-                  fill="#38bdf8"
-                  maxBarSize={28}
-                />
-                <Bar
-                  dataKey="fixos"
-                  name="Custos Fixos"
-                  stackId="cost"
-                  fill="#a78bfa"
-                  maxBarSize={28}
-                />
-                <Bar
-                  dataKey="variaveis"
-                  name="Variáveis Est."
-                  stackId="cost"
-                  fill="#fb7185"
-                  radius={[4, 4, 0, 0]}
-                  maxBarSize={28}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="saldo"
-                  name="Saldo Projetado"
-                  stroke="#ccff00"
-                  strokeWidth={2.5}
-                  dot={{ r: 3.5, fill: "#ccff00" }}
-                />
-              </ComposedChart>
+              {projChartMode === "balance" ? (
+                <AreaChart
+                  data={projectionChartData}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id="projBalanceGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#ccff00" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#ccff00" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="rgba(255,255,255,0.06)"
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
+                    tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={68}
+                  />
+                  <Tooltip
+                    content={<DesktopChartTooltip isPrivacyHidden={isPrivacyHidden} hideZeroRows={false} />}
+                    cursor={{ stroke: "rgba(204,255,0,0.35)", strokeDasharray: "3 3" }}
+                  />
+                  <ReferenceLine y={0} stroke="rgba(244,63,94,0.35)" strokeDasharray="3 3" />
+                  {!hiddenProjKeys.has("saldo") && (
+                    <Area
+                      type="monotone"
+                      dataKey="saldo"
+                      name="Saldo Projetado"
+                      stroke="#ccff00"
+                      strokeWidth={2.5}
+                      fill="url(#projBalanceGrad)"
+                      dot={{ r: 3.5, fill: "#ccff00" }}
+                    />
+                  )}
+                  {!hiddenProjKeys.has("livre") && (
+                    <Line
+                      type="monotone"
+                      dataKey="livre"
+                      name="Livre Seguro"
+                      stroke="#38bdf8"
+                      strokeDasharray="4 4"
+                      strokeWidth={2}
+                      dot={{ r: 3, fill: "#38bdf8" }}
+                    />
+                  )}
+                </AreaChart>
+              ) : (
+                <BarChart
+                  data={projectionChartData}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                >
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="rgba(255,255,255,0.06)"
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
+                    tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={68}
+                  />
+                  <Tooltip
+                    content={
+                      <DesktopChartTooltip
+                        isPrivacyHidden={isPrivacyHidden}
+                        footerRenderer={(row) => ({
+                          label: "Total de custos",
+                          value: Number(row.totalCosts ?? 0),
+                          tone: "neutral",
+                        })}
+                      />
+                    }
+                    cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                  />
+                  {!hiddenProjKeys.has("faturas") && (
+                    <Bar
+                      dataKey="faturas"
+                      name="Faturas & Parcelas"
+                      stackId="cost"
+                      fill="#38bdf8"
+                      maxBarSize={30}
+                    />
+                  )}
+                  {!hiddenProjKeys.has("fixos") && (
+                    <Bar
+                      dataKey="fixos"
+                      name="Custos Fixos"
+                      stackId="cost"
+                      fill="#a78bfa"
+                      maxBarSize={30}
+                    />
+                  )}
+                  {!hiddenProjKeys.has("variaveis") && (
+                    <Bar
+                      dataKey="variaveis"
+                      name="Variáveis"
+                      stackId="cost"
+                      fill="#fb7185"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={30}
+                    />
+                  )}
+                </BarChart>
+              )}
             </ResponsiveContainer>
           </div>
         </DesktopChartCard>
@@ -828,7 +1215,13 @@ export function DesktopOverviewView({
           title={
             weekdayMode === "weekday" ? "Gastos por Dia da Semana" : "Maiores Estabelecimentos"
           }
-          subtitle={`Período: ${DESKTOP_PERIOD_LABELS[period]}`}
+          subtitle={
+            weekdayMode === "weekday" && peakWeekday.total > 0
+              ? `Maior gasto: ${peakWeekday.label} (${
+                  isPrivacyHidden ? "••••" : formatCompactBRL(peakWeekday.total)
+                })`
+              : `Período: ${DESKTOP_PERIOD_LABELS[period]}`
+          }
           className="lg:col-span-4"
           action={
             <div className="flex items-center p-0.5 rounded-lg bg-white/[0.05] border border-white/[0.08] text-[11px]">
@@ -836,7 +1229,9 @@ export function DesktopOverviewView({
                 type="button"
                 onClick={() => setWeekdayMode("weekday")}
                 className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer ${
-                  weekdayMode === "weekday" ? "bg-white text-black" : "text-zinc-400 hover:text-white"
+                  weekdayMode === "weekday"
+                    ? "bg-white text-black"
+                    : "text-zinc-400 hover:text-white"
                 }`}
               >
                 Semana
@@ -862,7 +1257,11 @@ export function DesktopOverviewView({
                   data={weekdaySeries}
                   margin={{ top: 8, right: 4, left: -16, bottom: 0 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="rgba(255,255,255,0.06)"
+                    vertical={false}
+                  />
                   <XAxis
                     dataKey="label"
                     tick={{ fill: "#a1a1aa", fontSize: 11 }}
@@ -876,16 +1275,34 @@ export function DesktopOverviewView({
                     tickLine={false}
                   />
                   <Tooltip
-                    content={<DesktopChartTooltip isPrivacyHidden={isPrivacyHidden} />}
+                    content={
+                      <DesktopChartTooltip
+                        isPrivacyHidden={isPrivacyHidden}
+                        footerRenderer={(row) => {
+                          const avg = Number(row.average ?? 0);
+                          if (avg <= 0) return null;
+                          return {
+                            label: `Ticket médio (${row.count}x)`,
+                            value: avg,
+                            tone: "neutral",
+                          };
+                        }}
+                      />
+                    }
                     cursor={{ fill: "rgba(255,255,255,0.04)" }}
                   />
-                  <Bar
-                    dataKey="total"
-                    name="Total Gasto"
-                    fill="#a78bfa"
-                    radius={[6, 6, 0, 0]}
-                    maxBarSize={28}
-                  />
+                  <Bar dataKey="total" name="Total Gasto" radius={[6, 6, 0, 0]} maxBarSize={28}>
+                    {weekdaySeries.map((entry) => (
+                      <Cell
+                        key={entry.label}
+                        fill={
+                          entry.total > 0 && entry.dayIndex === peakWeekday.dayIndex
+                            ? "#ccff00"
+                            : "#8b7ff0"
+                        }
+                      />
+                    ))}
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -1047,7 +1464,9 @@ export function DesktopOverviewView({
             <div className="space-y-3">
               <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.04] border border-white/[0.07]">
                 <div>
-                  <div className="text-[11px] text-zinc-400">Total Mensal ({subscriptions.activeCount} ativas)</div>
+                  <div className="text-[11px] text-zinc-400">
+                    Total Mensal ({subscriptions.activeCount} ativas)
+                  </div>
                   <div className={`text-lg font-extrabold text-white tabular-nums ${blurClass}`}>
                     {formatCurrencyBRL(subscriptions.monthlyAmount)}
                   </div>
@@ -1088,7 +1507,9 @@ export function DesktopOverviewView({
                   <div className="text-[10px] text-emerald-300 uppercase font-semibold">
                     A Receber
                   </div>
-                  <div className={`text-base font-extrabold text-emerald-400 tabular-nums mt-0.5 ${blurClass}`}>
+                  <div
+                    className={`text-base font-extrabold text-emerald-400 tabular-nums mt-0.5 ${blurClass}`}
+                  >
                     {formatCurrencyBRL(peopleSummary.totalOwed)}
                   </div>
                 </div>
@@ -1096,7 +1517,9 @@ export function DesktopOverviewView({
                   <div className="text-[10px] text-rose-300 uppercase font-semibold">
                     A Pagar
                   </div>
-                  <div className={`text-base font-extrabold text-rose-400 tabular-nums mt-0.5 ${blurClass}`}>
+                  <div
+                    className={`text-base font-extrabold text-rose-400 tabular-nums mt-0.5 ${blurClass}`}
+                  >
                     {formatCurrencyBRL(peopleSummary.totalPayable)}
                   </div>
                 </div>

@@ -1911,6 +1911,9 @@ export function ExtratoClient({
         paymentMethod: newPaymentMethod,
         transactionDate: `${newDate}T${newTime}:00`,
         categoryId: matchedCategory?.id || (newCategoryId.startsWith("sub-") ? undefined : newCategoryId),
+        categoryName: selectedCategoryName || undefined,
+        categoryColor: selectedCategoryColor || undefined,
+        categoryIcon: selectedCategoryIcon || undefined,
         accountId: txAccountId,
         creditCardId: txCreditCardId,
         isFixed: newType === "expense" ? isFixedTx : isFixedIncome,
@@ -3278,6 +3281,11 @@ export function ExtratoClient({
                               );
                               updateTransactionAction(selectedTx.id, {
                                 categoryId: item.id.startsWith("sub-") ? undefined : item.id,
+                                categoryName: item.name,
+                                categoryColor: item.color,
+                                categoryIcon: item.iconName,
+                              }).then((res) => {
+                                if (res?.success) router.refresh();
                               });
                               setIsEditingSelectedTxCategory(false);
                               setIsCategoryPickerOpen(false);
@@ -4451,6 +4459,9 @@ export function ExtratoClient({
                         ? undefined
                         : editTxCategoryId
                       : undefined,
+                    categoryName: editTxCategoryName || undefined,
+                    categoryColor: editTxCategoryColor || undefined,
+                    categoryIcon: editTxCategoryIcon || undefined,
                   });
 
                   if (!res?.success) {

@@ -2,10 +2,11 @@
 
 import React, { useMemo, useState } from "react";
 import {
+  Area,
+  AreaChart,
   Bar,
+  BarChart,
   CartesianGrid,
-  ComposedChart,
-  Line,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -23,7 +24,12 @@ import {
   formatCurrencyBRL,
 } from "@/lib/desktopAnalytics";
 import { TransactionIcon } from "@/components/finance/TransactionIcon";
-import { DesktopChartCard, DesktopChartTooltip } from "./DesktopChartCard";
+import {
+  ChartLegend,
+  ChartLegendItem,
+  DesktopChartCard,
+  DesktopChartTooltip,
+} from "./DesktopChartCard";
 
 export interface DesktopFluxoViewProps {
   extratoData: ExtratoData;
@@ -47,6 +53,8 @@ export function DesktopFluxoView({
     [expectedIncomes, extratoData.expectedIncomes]
   );
   const [flowFilter, setFlowFilter] = useState<"all" | "income" | "expense">("all");
+  const [chartView, setChartView] = useState<"bars" | "balance">("bars");
+  const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(() => new Set());
 
   // Fluxo de caixa real: movimentações efetivadas (exclui pendentes/ocultas)
   const cashTransactions = useMemo<ExtratoTransaction[]>(() => {
@@ -86,6 +94,34 @@ export function DesktopFluxoView({
   }, [series]);
 
   const blurClass = isPrivacyHidden ? "balance-blur" : "";
+  const hasExpected = totals.pendingExpected > 0;
+
+  const legendItems: ChartLegendItem[] =
+    chartView === "balance"
+      ? [{ key: "cumulativeNet", label: "Saldo Acumulado", color: "#ccff00", variant: "line" }]
+      : [
+          { key: "income", label: "Entradas Realizadas", color: "#52e374", variant: "bar" },
+          ...(hasExpected
+            ? [
+                {
+                  key: "expectedIncome",
+                  label: "Renda Prevista",
+                  color: "rgba(82, 227, 116, 0.42)",
+                  variant: "bar" as const,
+                },
+              ]
+            : []),
+          { key: "expense", label: "Saídas", color: "#f2545b", variant: "bar" },
+        ];
+
+  const toggleLegendKey = (k: string) => {
+    setHiddenKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+  };
 
   return (
     <div className="w-full max-w-[1680px] mx-auto px-5 lg:px-7 py-6 space-y-6">
@@ -140,73 +176,173 @@ export function DesktopFluxoView({
 
       {/* Main Chart */}
       <DesktopChartCard
-        title={`Timeline de Fluxo de Caixa — ${DESKTOP_PERIOD_LABELS[period]}`}
-        subtitle="Apenas movimentações efetivadas em conta (exclui compras no crédito ainda em fatura)"
+        title={
+          chartView === "bars"
+            ? `Entradas vs Saídas — ${DESKTOP_PERIOD_LABELS[period]}`
+            : `Evolução do Saldo Acumulado — ${DESKTOP_PERIOD_LABELS[period]}`
+        }
+        subtitle="Movimentações efetivadas em conta + renda prevista pendente"
         action={
-          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-white/[0.05] border border-white/[0.08] text-[11px]">
-            {(["month", "3m", "6m", "12m"] as DesktopPeriodKey[]).map((pk) => (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center p-0.5 rounded-lg bg-white/[0.05] border border-white/[0.08] text-[11px]">
               <button
-                key={pk}
                 type="button"
-                onClick={() => onPeriodChange(pk)}
-                className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
-                  period === pk ? "bg-white text-black" : "text-zinc-400 hover:text-white"
+                onClick={() => setChartView("bars")}
+                className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                  chartView === "bars" ? "bg-white text-black" : "text-zinc-400 hover:text-white"
                 }`}
               >
-                {DESKTOP_PERIOD_LABELS[pk]}
+                Entradas × Saídas
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setChartView("balance")}
+                className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                  chartView === "balance"
+                    ? "bg-white text-black"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                Saldo Acumulado
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-white/[0.05] border border-white/[0.08] text-[11px]">
+              {(["month", "3m", "6m", "12m"] as DesktopPeriodKey[]).map((pk) => (
+                <button
+                  key={pk}
+                  type="button"
+                  onClick={() => onPeriodChange(pk)}
+                  className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                    period === pk ? "bg-[#ccff00] text-black" : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  {DESKTOP_PERIOD_LABELS[pk]}
+                </button>
+              ))}
+            </div>
           </div>
         }
       >
-        <div className="w-full h-[340px]">
+        <ChartLegend
+          items={legendItems}
+          hiddenKeys={hiddenKeys}
+          onToggleKey={toggleLegendKey}
+          className="mb-3"
+        />
+
+        <div className="w-full h-[320px]">
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={series} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
-              <XAxis
-                dataKey="label"
-                tick={{ fill: "#a1a1aa", fontSize: 11 }}
-                axisLine={false}
-                tickLine={false}
-              />
-              <YAxis
-                tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
-                tick={{ fill: "#a1a1aa", fontSize: 11 }}
-                axisLine={false}
-                tickLine={false}
-                width={72}
-              />
-              <Tooltip
-                content={<DesktopChartTooltip isPrivacyHidden={isPrivacyHidden} />}
-                cursor={{ fill: "rgba(255,255,255,0.04)" }}
-              />
-              <ReferenceLine y={0} stroke="rgba(255,255,255,0.14)" />
-              <Bar
-                dataKey="income"
-                name="Entradas Realizadas"
-                stackId="inc"
-                fill="#52e374"
-                radius={[4, 4, 0, 0]}
-                maxBarSize={26}
-              />
-              <Bar
-                dataKey="expectedIncome"
-                name="Renda Prevista"
-                stackId="inc"
-                fill="rgba(82, 227, 116, 0.38)"
-                radius={[5, 5, 0, 0]}
-                maxBarSize={26}
-              />
-              <Bar dataKey="expense" name="Saídas" fill="#f2545b" radius={[5, 5, 0, 0]} maxBarSize={26} />
-              <Line
-                type="monotone"
-                dataKey="cumulativeNet"
-                name="Saldo Acumulado"
-                stroke="#ccff00"
-                strokeWidth={2.5}
-                dot={{ r: 3.5, fill: "#ccff00" }}
-              />
-            </ComposedChart>
+            {chartView === "bars" ? (
+              <BarChart data={series} margin={{ top: 10, right: 16, left: 0, bottom: 0 }} barGap={4}>
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke="rgba(255,255,255,0.06)"
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
+                  tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={72}
+                />
+                <Tooltip
+                  content={
+                    <DesktopChartTooltip
+                      isPrivacyHidden={isPrivacyHidden}
+                      footerRenderer={(row) => {
+                        const net = Number(row.net ?? 0);
+                        return {
+                          label: "Saldo do ponto",
+                          value: net,
+                          showSign: true,
+                          tone: net >= 0 ? "positive" : "negative",
+                        };
+                      }}
+                    />
+                  }
+                  cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                />
+                {!hiddenKeys.has("income") && (
+                  <Bar
+                    dataKey="income"
+                    name="Entradas Realizadas"
+                    stackId="inc"
+                    fill="#52e374"
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={26}
+                  />
+                )}
+                {hasExpected && !hiddenKeys.has("expectedIncome") && (
+                  <Bar
+                    dataKey="expectedIncome"
+                    name="Renda Prevista"
+                    stackId="inc"
+                    fill="rgba(82, 227, 116, 0.38)"
+                    radius={[5, 5, 0, 0]}
+                    maxBarSize={26}
+                  />
+                )}
+                {!hiddenKeys.has("expense") && (
+                  <Bar
+                    dataKey="expense"
+                    name="Saídas"
+                    fill="#f2545b"
+                    radius={[5, 5, 0, 0]}
+                    maxBarSize={26}
+                  />
+                )}
+              </BarChart>
+            ) : (
+              <AreaChart data={series} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="fluxoCumGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#ccff00" stopOpacity={0.32} />
+                    <stop offset="95%" stopColor="#ccff00" stopOpacity={0.0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke="rgba(255,255,255,0.06)"
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
+                  tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                  width={72}
+                />
+                <Tooltip
+                  content={<DesktopChartTooltip isPrivacyHidden={isPrivacyHidden} hideZeroRows={false} />}
+                  cursor={{ stroke: "rgba(204,255,0,0.35)", strokeDasharray: "3 3" }}
+                />
+                <ReferenceLine y={0} stroke="rgba(255,255,255,0.16)" strokeDasharray="3 3" />
+                <Area
+                  type="monotone"
+                  dataKey="cumulativeNet"
+                  name="Saldo Acumulado"
+                  stroke="#ccff00"
+                  strokeWidth={2.5}
+                  fill="url(#fluxoCumGrad)"
+                  dot={{ r: 3, fill: "#ccff00", strokeWidth: 0 }}
+                  activeDot={{ r: 5, fill: "#ccff00", stroke: "#000", strokeWidth: 2 }}
+                />
+              </AreaChart>
+            )}
           </ResponsiveContainer>
         </div>
       </DesktopChartCard>
