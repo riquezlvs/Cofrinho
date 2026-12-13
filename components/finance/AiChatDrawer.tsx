@@ -109,6 +109,7 @@ export interface AiChatDrawerProps {
   onClose: () => void;
   initialPrompt?: string;
   context?: AiChatContext;
+  variant?: "modal" | "side-panel";
 }
 
 type ActionExecutionStatus = "idle" | "executing" | "success" | "error";
@@ -201,6 +202,7 @@ export function AiChatDrawer({
   onClose,
   initialPrompt,
   context,
+  variant = "modal",
 }: AiChatDrawerProps) {
   const router = useRouter();
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -638,6 +640,217 @@ export function AiChatDrawer({
     );
   };
 
+  const headerContent = (
+    <div className="flex items-center gap-2.5 min-w-0">
+      <div className="w-9 h-9 rounded-full bg-[#ccff00]/15 border border-[#ccff00]/30 flex items-center justify-center shrink-0">
+        <PiggyBank className="w-5 h-5 text-[#ccff00]" />
+      </div>
+      <div className="min-w-0">
+        <h3 className="text-sm font-semibold text-white flex items-center gap-1.5 truncate">
+          Cofrinho IA
+          <Sparkles className="w-3.5 h-3.5 text-[#ccff00] shrink-0" />
+        </h3>
+        <p className="text-[11px] text-zinc-400 truncate">
+          Assistente financeiro com ações, visão e voz
+        </p>
+      </div>
+    </div>
+  );
+
+  const chatBody = (
+    <div className="flex-1 flex flex-col min-h-0">
+      {/* Messages */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+        {messages.map((msg) => (
+          <div
+            key={msg.id}
+            className={`flex ${
+              msg.role === "user" ? "justify-end" : "justify-start"
+            }`}
+          >
+            <div
+              className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap ${
+                msg.role === "user"
+                  ? "liquid-glass-btn-accent font-medium rounded-br-sm"
+                  : "liquid-glass-card text-zinc-100 rounded-bl-sm"
+              }`}
+            >
+              {msg.imagePreviewUrl && (
+                <div className="mb-2 overflow-hidden rounded-xl border border-black/15">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={msg.imagePreviewUrl}
+                    alt="Comprovante anexado"
+                    className="max-h-40 w-full object-cover"
+                  />
+                </div>
+              )}
+              <div>{msg.content}</div>
+              {msg.role === "assistant" && renderProposedActionCard(msg)}
+            </div>
+          </div>
+        ))}
+
+        {isLoading && (
+          <div className="flex justify-start">
+            <div className="rounded-2xl px-3.5 py-2.5 text-xs liquid-glass-card text-zinc-400 flex items-center gap-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ccff00]" />
+              Cofrinho está analisando...
+            </div>
+          </div>
+        )}
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Quick suggestions */}
+      <div className="px-4 pb-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+        {SUGGESTIONS.map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => void sendMessage(s, null)}
+            className="shrink-0 px-3 py-1.5 rounded-full liquid-glass-pill text-xs text-zinc-300 hover:border-[#ccff00]/50 hover:text-white transition cursor-pointer"
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+
+      {/* Attachment preview / Voice status */}
+      {(attachedImage || isListening || voiceError) && (
+        <div className="px-4 pb-2 flex flex-wrap items-center gap-2 shrink-0">
+          {attachedImage && (
+            <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-full liquid-glass-pill text-xs text-zinc-200 max-w-full">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={attachedImage.dataUrl}
+                alt="Preview do comprovante"
+                className="w-5 h-5 rounded-full object-cover border border-white/20 shrink-0"
+              />
+              <span className="truncate max-w-[160px]">
+                {attachedImage.fileName}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAttachedImage(null)}
+                aria-label="Remover comprovante"
+                className="text-zinc-400 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {isListening && (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ccff00]/15 border border-[#ccff00]/40 text-[11px] text-[#ccff00] font-medium">
+              <span className="w-2 h-2 rounded-full bg-[#ccff00] animate-pulse" />
+              Ouvindo em pt-BR...
+            </div>
+          )}
+
+          {voiceError && (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-[11px] text-rose-300">
+              {voiceError}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Input */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void sendMessage(input);
+        }}
+        className="p-3.5 border-t border-white/[0.08] bg-black/40 flex items-center gap-2 shrink-0"
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleImageSelect}
+          className="hidden"
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={isLoading}
+          aria-label="Anexar comprovante ou nota fiscal"
+          title="Enviar foto de comprovante ou nota fiscal"
+          className="w-10 h-10 rounded-full liquid-glass-btn flex items-center justify-center text-zinc-300 hover:text-[#ccff00] disabled:opacity-40 cursor-pointer shrink-0"
+        >
+          <Camera className="w-4 h-4" />
+        </button>
+
+        {isSpeechSupported && (
+          <button
+            type="button"
+            onClick={handleToggleVoice}
+            disabled={isLoading}
+            aria-label={isListening ? "Parar gravação de voz" : "Falar com o Cofrinho"}
+            title={isListening ? "Parar gravação" : "Comando por voz"}
+            className={`w-10 h-10 rounded-full flex items-center justify-center disabled:opacity-40 cursor-pointer shrink-0 transition ${
+              isListening
+                ? "bg-[#ccff00]/20 border border-[#ccff00] text-[#ccff00] animate-pulse"
+                : "liquid-glass-btn text-zinc-300 hover:text-[#ccff00]"
+            }`}
+          >
+            {isListening ? (
+              <MicOff className="w-4 h-4" />
+            ) : (
+              <Mic className="w-4 h-4" />
+            )}
+          </button>
+        )}
+
+        <input
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder={
+            attachedImage
+              ? "Descreva o comprovante (opcional)..."
+              : "Pergunte ou peça uma ação ao Cofrinho..."
+          }
+          className="flex-1 min-w-0 rounded-full liquid-glass-input px-4 py-2.5 text-sm text-white placeholder:text-zinc-500"
+        />
+
+        <button
+          type="submit"
+          disabled={isLoading || (!input.trim() && !attachedImage)}
+          aria-label="Enviar mensagem"
+          className="w-10 h-10 rounded-full liquid-glass-btn-accent flex items-center justify-center disabled:opacity-40 cursor-pointer shrink-0"
+        >
+          <Send className="w-4 h-4" />
+        </button>
+      </form>
+    </div>
+  );
+
+  if (variant === "side-panel") {
+    if (!isOpen) return null;
+    return (
+      <aside
+        aria-label="Painel Assistente Cofrinho IA"
+        className="w-[360px] xl:w-[400px] shrink-0 h-screen sticky top-0 border-l border-white/[0.08] bg-[#0a0a0e]/95 backdrop-blur-2xl flex flex-col z-30 shadow-2xl"
+      >
+        <div className="h-16 px-4 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+          {headerContent}
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="Fechar painel Cofrinho IA"
+            title="Fechar painel (I)"
+            className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer shrink-0 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        {chatBody}
+      </aside>
+    );
+  }
+
   return (
     <BottomSheetModal
       isOpen={isOpen}
@@ -645,190 +858,9 @@ export function AiChatDrawer({
       ariaLabel="Assistente Cofrinho IA"
       maxHeightClass="h-[82vh]"
       noPadding
-      headerLeft={
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-full bg-[#ccff00]/15 border border-[#ccff00]/30 flex items-center justify-center">
-            <PiggyBank className="w-5 h-5 text-[#ccff00]" />
-          </div>
-          <div>
-            <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
-              Cofrinho IA
-              <Sparkles className="w-3.5 h-3.5 text-[#ccff00]" />
-            </h3>
-            <p className="text-[11px] text-zinc-400">
-              Assistente financeiro com ações, visão e voz
-            </p>
-          </div>
-        </div>
-      }
+      headerLeft={headerContent}
     >
-      <div className="flex-1 flex flex-col min-h-0">
-        {/* Messages */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
-          {messages.map((msg) => (
-            <div
-              key={msg.id}
-              className={`flex ${
-                msg.role === "user" ? "justify-end" : "justify-start"
-              }`}
-            >
-              <div
-                className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap ${
-                  msg.role === "user"
-                    ? "liquid-glass-btn-accent font-medium rounded-br-sm"
-                    : "liquid-glass-card text-zinc-100 rounded-bl-sm"
-                }`}
-              >
-                {msg.imagePreviewUrl && (
-                  <div className="mb-2 overflow-hidden rounded-xl border border-black/15">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={msg.imagePreviewUrl}
-                      alt="Comprovante anexado"
-                      className="max-h-40 w-full object-cover"
-                    />
-                  </div>
-                )}
-                <div>{msg.content}</div>
-                {msg.role === "assistant" && renderProposedActionCard(msg)}
-              </div>
-            </div>
-          ))}
-
-          {isLoading && (
-            <div className="flex justify-start">
-              <div className="rounded-2xl px-3.5 py-2.5 text-xs liquid-glass-card text-zinc-400 flex items-center gap-2">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ccff00]" />
-                Cofrinho está analisando...
-              </div>
-            </div>
-          )}
-          <div ref={bottomRef} />
-        </div>
-
-        {/* Quick suggestions */}
-        <div className="px-4 pb-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-          {SUGGESTIONS.map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => void sendMessage(s, null)}
-              className="shrink-0 px-3 py-1.5 rounded-full liquid-glass-pill text-xs text-zinc-300 hover:border-[#ccff00]/50 hover:text-white transition cursor-pointer"
-            >
-              {s}
-            </button>
-          ))}
-        </div>
-
-        {/* Attachment preview / Voice status */}
-        {(attachedImage || isListening || voiceError) && (
-          <div className="px-4 pb-2 flex flex-wrap items-center gap-2 shrink-0">
-            {attachedImage && (
-              <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-full liquid-glass-pill text-xs text-zinc-200 max-w-full">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={attachedImage.dataUrl}
-                  alt="Preview do comprovante"
-                  className="w-5 h-5 rounded-full object-cover border border-white/20 shrink-0"
-                />
-                <span className="truncate max-w-[160px]">
-                  {attachedImage.fileName}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setAttachedImage(null)}
-                  aria-label="Remover comprovante"
-                  className="text-zinc-400 hover:text-white cursor-pointer shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-
-            {isListening && (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ccff00]/15 border border-[#ccff00]/40 text-[11px] text-[#ccff00] font-medium">
-                <span className="w-2 h-2 rounded-full bg-[#ccff00] animate-pulse" />
-                Ouvindo em pt-BR...
-              </div>
-            )}
-
-            {voiceError && (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-[11px] text-rose-300">
-                {voiceError}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Input */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void sendMessage(input);
-          }}
-          className="p-3.5 border-t border-white/[0.08] bg-black/40 flex items-center gap-2 shrink-0"
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleImageSelect}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isLoading}
-            aria-label="Anexar comprovante ou nota fiscal"
-            title="Enviar foto de comprovante ou nota fiscal"
-            className="w-10 h-10 rounded-full liquid-glass-btn flex items-center justify-center text-zinc-300 hover:text-[#ccff00] disabled:opacity-40 cursor-pointer shrink-0"
-          >
-            <Camera className="w-4 h-4" />
-          </button>
-
-          {isSpeechSupported && (
-            <button
-              type="button"
-              onClick={handleToggleVoice}
-              disabled={isLoading}
-              aria-label={isListening ? "Parar gravação de voz" : "Falar com o Cofrinho"}
-              title={isListening ? "Parar gravação" : "Comando por voz"}
-              className={`w-10 h-10 rounded-full flex items-center justify-center disabled:opacity-40 cursor-pointer shrink-0 transition ${
-                isListening
-                  ? "bg-[#ccff00]/20 border border-[#ccff00] text-[#ccff00] animate-pulse"
-                  : "liquid-glass-btn text-zinc-300 hover:text-[#ccff00]"
-              }`}
-            >
-              {isListening ? (
-                <MicOff className="w-4 h-4" />
-              ) : (
-                <Mic className="w-4 h-4" />
-              )}
-            </button>
-          )}
-
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={
-              attachedImage
-                ? "Descreva o comprovante (opcional)..."
-                : "Pergunte ou peça uma ação ao Cofrinho..."
-            }
-            className="flex-1 min-w-0 rounded-full liquid-glass-input px-4 py-2.5 text-sm text-white placeholder:text-zinc-500"
-          />
-
-          <button
-            type="submit"
-            disabled={isLoading || (!input.trim() && !attachedImage)}
-            aria-label="Enviar mensagem"
-            className="w-10 h-10 rounded-full liquid-glass-btn-accent flex items-center justify-center disabled:opacity-40 cursor-pointer shrink-0"
-          >
-            <Send className="w-4 h-4" />
-          </button>
-        </form>
-      </div>
+      {chatBody}
     </BottomSheetModal>
   );
 }

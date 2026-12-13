@@ -1,9 +1,26 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
+import {
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { ArrowLeft, Eye, EyeOff, RotateCcw } from "lucide-react";
 import { ExtratoData, ExtratoTransaction } from "@/types/finance";
 import { TransactionIcon } from "@/components/finance/TransactionIcon";
+import { DesktopChartTooltip } from "@/components/finance/desktop/DesktopChartCard";
+import { formatCompactBRL } from "@/lib/desktopAnalytics";
+import {
+  computeEffectiveMonthlyIncome,
+  getExpectedIncomeForMonth,
+} from "@/lib/expectedIncomes";
 
 export interface FluxoDeCaixaClientProps {
   initialExtratoData: ExtratoData;
@@ -71,13 +88,9 @@ export function FluxoDeCaixaClient({
   const [activePeriod, setActivePeriod] = useState<PeriodType>("mes");
   const [isHeaderScrolled, setIsHeaderScrolled] = useState(false);
 
-  // Estado do arraste de dedo (Touch Scrubbing)
-  const [isDragging, setIsDragging] = useState(false);
   const [selectedDayIndex, setSelectedDayIndex] = useState<number | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const chartScrollRef = useRef<HTMLDivElement>(null);
-  const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   // Dados reais de transações vindos do Supabase ou fallback (somente dinheiro que entrou/saiu da conta)
   const transactions = useMemo(() => {
@@ -167,21 +180,27 @@ export function FluxoDeCaixaClient({
         .filter((t) => t.type === "expense")
         .reduce((sum, t) => sum + Number(t.amount || 0), 0);
 
+      const expectedMonth = getExpectedIncomeForMonth(
+        initialExtratoData.expectedIncomes || [],
+        prefix
+      ).total;
+      const effectiveIncome = computeEffectiveMonthlyIncome(mIncome, expectedMonth).effective;
+
       points.push({
         id: `month-${prefix}`,
         label: MONTH_SHORTS[targetMonth],
         fullLabel: `${MONTH_NAMES[targetMonth]} de ${targetYear}`,
         dateKey: prefix,
-        income: mIncome,
+        income: effectiveIncome,
         expense: mExpense,
-        net: mIncome - mExpense,
-        hasActivity: mIncome > 0 || mExpense > 0,
+        net: effectiveIncome - mExpense,
+        hasActivity: effectiveIncome > 0 || mExpense > 0,
         transactions: monthTxs,
       });
     }
 
     return points;
-  }, [transactions, now, activePeriod]);
+  }, [transactions, initialExtratoData.expectedIncomes, now, activePeriod]);
 
   // Totais do período ativo
   const totals = useMemo(() => {
@@ -316,89 +335,21 @@ export function FluxoDeCaixaClient({
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  // Centralizar o scroll da linha do tempo nos pontos que possuem atividade ou no final do período
-  useEffect(() => {
-    // Reseta referências de itens ao trocar período
-    itemRefs.current = itemRefs.current.slice(0, timelineData.length);
-
-    const activeIdx = timelineData.findIndex((p) => p.hasActivity);
-    const targetIdx = activeIdx !== -1 ? activeIdx : timelineData.length - 1;
-
-    if (itemRefs.current[targetIdx] && chartScrollRef.current) {
-      const el = itemRefs.current[targetIdx];
-      const container = chartScrollRef.current;
-      const left = el.offsetLeft - container.clientWidth / 2 + el.clientWidth / 2;
-      container.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
-    }
-  }, [timelineData, activePeriod]);
-
-  // Touch Scrubbing Engine: Calcula qual barra está sob o ponteiro em tempo real
-  const handlePointerScrub = useCallback(
-    (clientX: number) => {
-      if (!chartScrollRef.current) return;
-      let closestIdx = 0;
-      let minDistance = Infinity;
-
-      itemRefs.current.forEach((el, idx) => {
-        if (!el) return;
-        const rect = el.getBoundingClientRect();
-        const centerX = rect.left + rect.width / 2;
-        const dist = Math.abs(centerX - clientX);
-        if (dist < minDistance) {
-          minDistance = dist;
-          closestIdx = idx;
-        }
-      });
-
-      setSelectedDayIndex(closestIdx);
-    },
-    []
-  );
-
-  const onTouchStartChart = (e: React.TouchEvent) => {
-    setIsDragging(true);
-    if (e.touches[0]) {
-      handlePointerScrub(e.touches[0].clientX);
-    }
-  };
-
-  const onTouchMoveChart = (e: React.TouchEvent) => {
-    if (!isDragging) return;
-    if (e.touches[0]) {
-      handlePointerScrub(e.touches[0].clientX);
-    }
-  };
-
-  const onTouchEndChart = () => {
-    setIsDragging(false);
-  };
-
-  const onPointerDownChart = (e: React.PointerEvent) => {
-    setIsDragging(true);
-    handlePointerScrub(e.clientX);
-  };
-
-  const onPointerMoveChart = (e: React.PointerEvent) => {
-    if (!isDragging) return;
-    handlePointerScrub(e.clientX);
-  };
-
-  const onPointerUpChart = () => {
-    setIsDragging(false);
-  };
-
-  const maxTimelineVal = useMemo(() => {
-    return Math.max(
-      ...timelineData.map((p) =>
-        activeTab === "entradas"
-          ? Math.abs(p.income)
-          : activeTab === "saidas"
-          ? Math.abs(p.expense)
-          : Math.max(Math.abs(p.income), Math.abs(p.expense))
-      ),
-      1
-    );
-  }, [timelineData, activeTab]);
+  const chartSeries = useMemo(() => {
+    let running = 0;
+    return timelineData.map((p, idx) => {
+      running = Number((running + p.net).toFixed(2));
+      return {
+        idx,
+        label: p.label,
+        fullLabel: p.fullLabel,
+        income: Number(p.income.toFixed(2)),
+        expense: Number(p.expense.toFixed(2)),
+        net: Number(p.net.toFixed(2)),
+        cumulative: running,
+      };
+    });
+  }, [timelineData]);
 
   return (
     <div className="w-full flex-1 flex flex-col relative min-h-screen text-white select-none">
@@ -555,131 +506,71 @@ export function FluxoDeCaixaClient({
             </div>
           )}
 
-          {/* Carrossel de Barras com Suporte a Toque (Dias no Mês ou Meses nos períodos 3m, 6m, 1a) */}
-          <div
-            ref={chartScrollRef}
-            onTouchStart={onTouchStartChart}
-            onTouchMove={onTouchMoveChart}
-            onTouchEnd={onTouchEndChart}
-            onPointerDown={onPointerDownChart}
-            onPointerMove={onPointerMoveChart}
-            onPointerUp={onPointerUpChart}
-            className={`w-full overflow-x-auto pb-2 pt-8 px-1 flex items-end ${
-              activePeriod === "3m"
-                ? "justify-around gap-6"
-                : activePeriod === "6m"
-                ? "justify-around gap-3"
-                : "gap-4"
-            } scrollbar-none touch-pan-x cursor-grab active:cursor-grabbing`}
-          >
-            {timelineData.map((point, index) => {
-              const isSelected = selectedDayIndex === index;
-
-              // Largura da barra conforme o período selecionado
-              const barWidthClass =
-                activePeriod === "3m"
-                  ? "w-4 sm:w-5"
-                  : activePeriod === "6m"
-                  ? "w-3.5 sm:w-4"
-                  : activePeriod === "1a"
-                  ? "w-3 sm:w-3.5"
-                  : "w-2.5";
-
-              const maxBarHeightPx = 168;
-              const minBarHeightPx = 18;
-              const computeBarHeight = (amount: number) => {
-                if (amount <= 0) return 0;
-                return Math.max(
-                  minBarHeightPx,
-                  Math.min(maxBarHeightPx, Math.round((amount / maxTimelineVal) * maxBarHeightPx))
-                );
-              };
-
-              const incomeHeight = computeBarHeight(point.income);
-              const expenseHeight = computeBarHeight(point.expense);
-
-              return (
-                <div
-                  key={point.id}
-                  ref={(el) => {
-                    itemRefs.current[index] = el;
-                  }}
-                  onClick={() => setSelectedDayIndex(index)}
-                  className={`flex flex-col items-center gap-2.5 transition-transform duration-150 cursor-pointer shrink-0 ${
-                    isSelected ? "scale-105" : "opacity-90 hover:opacity-100"
-                  }`}
-                >
-                  {/* Área Ampliada das Barras */}
-                  <div className="h-44 flex items-end justify-center gap-1 relative">
-                    {/* Tooltip Dinâmico acima da barra ativa */}
-                    {isSelected && (
-                      <div className="absolute -top-7 px-2 py-0.5 bg-white text-black font-bold text-[9px] rounded-full whitespace-nowrap shadow-lg pointer-events-none animate-fadeIn z-10">
-                        {activeTab === "entradas"
-                          ? `+R$ ${formatCurrency(point.income)}`
-                          : activeTab === "saidas"
-                          ? `-R$ ${formatCurrency(point.expense)}`
-                          : point.hasActivity
-                          ? `${point.net >= 0 ? "+" : "-"}R$ ${formatCurrency(point.net)}`
-                          : "R$ 0,00"}
-                      </div>
-                    )}
-
-                    {/* Slot de Entradas (exibido em Geral e Entradas) */}
-                    {activeTab !== "saidas" &&
-                      (incomeHeight > 0 ? (
-                        <div
-                          className={`${barWidthClass} bg-[#ccff00] rounded-full transition-all ${
-                            isSelected ? "ring-2 ring-white ring-offset-1 ring-offset-black" : ""
-                          }`}
-                          style={{ height: `${incomeHeight}px` }}
-                          title={`Entrada: R$ ${formatCurrency(point.income)}`}
-                        />
-                      ) : (
-                        <div
-                          className={`w-3 h-3 rounded-full border border-dashed transition-colors ${
-                            isSelected
-                              ? "border-white bg-white/10"
-                              : "border-zinc-600/80 bg-transparent"
-                          }`}
-                        />
-                      ))}
-
-                    {/* Slot de Saídas (exibido em Geral e Saídas) */}
-                    {activeTab !== "entradas" &&
-                      (expenseHeight > 0 ? (
-                        <div
-                          className={`${barWidthClass} bg-[#ff5252] rounded-full transition-all ${
-                            isSelected ? "ring-2 ring-white ring-offset-1 ring-offset-black" : ""
-                          }`}
-                          style={{ height: `${expenseHeight}px` }}
-                          title={`Saída: R$ ${formatCurrency(point.expense)}`}
-                        />
-                      ) : (
-                        <div
-                          className={`w-3 h-3 rounded-full border border-dashed transition-colors ${
-                            isSelected
-                              ? "border-white bg-white/10"
-                              : "border-zinc-600/80 bg-transparent"
-                          }`}
-                        />
-                      ))}
-                  </div>
-
-                  {/* Rótulo do Dia (01, 02...) ou do Mês (SET, OUT, NOV...) */}
-                  <span
-                    className={`text-[11px] font-semibold transition-colors ${
-                      isSelected
-                        ? "text-white font-bold"
-                        : point.hasActivity
-                        ? "text-zinc-300"
-                        : "text-zinc-500"
-                    }`}
-                  >
-                    {point.label}
-                  </span>
-                </div>
-              );
-            })}
+          {/* Gráfico Interativo Recharts com suporte a toque e seleção de dia/mês */}
+          <div className="w-full h-[215px] pt-2">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart
+                data={chartSeries}
+                margin={{ top: 8, right: 6, left: -18, bottom: 0 }}
+                onClick={(state) => {
+                  if (state && typeof state.activeTooltipIndex === "number") {
+                    setSelectedDayIndex(state.activeTooltipIndex);
+                  }
+                }}
+              >
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke="rgba(255,255,255,0.06)"
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: "#a1a1aa", fontSize: 10 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
+                  tick={{ fill: "#71717a", fontSize: 10 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip
+                  content={<DesktopChartTooltip isPrivacyHidden={isPrivacyHidden} />}
+                  cursor={{ fill: "rgba(255,255,255,0.05)" }}
+                />
+                <ReferenceLine y={0} stroke="rgba(255,255,255,0.12)" />
+                {activeTab !== "saidas" && (
+                  <Bar
+                    dataKey="income"
+                    name="Entradas"
+                    fill="#52e374"
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={20}
+                  />
+                )}
+                {activeTab !== "entradas" && (
+                  <Bar
+                    dataKey="expense"
+                    name="Saídas"
+                    fill="#ff5252"
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={20}
+                  />
+                )}
+                {activeTab === "geral" && (
+                  <Line
+                    type="monotone"
+                    dataKey="cumulative"
+                    name="Saldo Acumulado"
+                    stroke="#ccff00"
+                    strokeWidth={2.2}
+                    dot={false}
+                    activeDot={{ r: 4.5, fill: "#ccff00", stroke: "#000", strokeWidth: 1.5 }}
+                  />
+                )}
+              </ComposedChart>
+            </ResponsiveContainer>
           </div>
 
           {/* Filtros de Período (Este mês, 3m, 6m, 1a) em largura total */}

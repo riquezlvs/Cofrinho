@@ -14,12 +14,15 @@ export interface OverlayScreenShellProps {
   rightSlot?: React.ReactNode;
   ambientVariant?: "aurora" | "emerald" | "neutral" | "none";
   zIndexClass?: string;
+  desktopMaxWidthClass?: string;
+  inline?: boolean;
   children: React.ReactNode;
 }
 
 /**
  * Shell padrão para telas de detalhe em overlay seguindo o template
  * OLED Dark + Liquid Glass + Aurora Mesh do Cofrinho.
+ * Suporta renderização inline no canvas desktop ou modal amplo em telas >= 768px.
  */
 export function OverlayScreenShell({
   isOpen,
@@ -31,10 +34,12 @@ export function OverlayScreenShell({
   rightSlot,
   ambientVariant = "aurora",
   zIndexClass = "z-[100]",
+  desktopMaxWidthClass = "md:max-w-4xl lg:max-w-5xl",
+  inline = false,
   children,
 }: OverlayScreenShellProps) {
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || inline) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
@@ -48,19 +53,43 @@ export function OverlayScreenShell({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, inline, onClose]);
 
-  if (!isOpen) return null;
+  if (!isOpen && !inline) return null;
+
+  if (inline) {
+    return (
+      <section
+        className="w-full min-h-[calc(100vh-5rem)] flex flex-col relative text-white"
+        aria-label={ariaLabel}
+      >
+        {(centerSlot || rightSlot) && (
+          <div className="flex items-center justify-between gap-3 px-1 pb-4">
+            <div className="flex items-center gap-3 min-w-0">{centerSlot}</div>
+            <div className="flex items-center gap-2 shrink-0">{rightSlot}</div>
+          </div>
+        )}
+        <div className="flex-1 flex flex-col min-h-0">{children}</div>
+      </section>
+    );
+  }
 
   return (
     <Portal>
       <div
-        className={`fixed inset-0 ${zIndexClass} flex justify-center bg-black/80 backdrop-blur-md animate-in fade-in duration-200`}
+        className={`fixed inset-0 ${zIndexClass} flex justify-center bg-black/80 backdrop-blur-md animate-in fade-in duration-200 md:p-6`}
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            onClose();
+          }
+        }}
       >
-        <div className="w-full max-w-full sm:max-w-[440px] md:max-w-[460px] h-full sm:h-[calc(100vh-3rem)] sm:my-6 bg-black text-white flex flex-col relative sm:rounded-[44px] sm:border sm:border-zinc-800/80 overflow-hidden shadow-2xl">
+        <div
+          className={`w-full max-w-full sm:max-w-[440px] ${desktopMaxWidthClass} h-full sm:h-[calc(100vh-3rem)] sm:my-6 md:my-0 bg-black text-white flex flex-col relative sm:rounded-[44px] md:rounded-3xl sm:border sm:border-zinc-800/80 overflow-hidden shadow-2xl`}
+        >
           {/* Ambient Aurora Glow */}
           {ambientVariant !== "none" && (
             <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">

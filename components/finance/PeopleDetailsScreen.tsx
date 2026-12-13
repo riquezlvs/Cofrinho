@@ -76,6 +76,7 @@ export interface PeopleDetailsScreenProps {
   onPersonDebtAdded?: (debts: PersonDebt[]) => void;
   onPersonDebtSettled?: (debtId: string, scope: "single" | "all") => void;
   onPersonDebtDeleted?: (debtId: string, scope: "single" | "all") => void;
+  inline?: boolean;
 }
 
 type PeopleFilter = "all" | "owing" | "i_owe" | "settled";
@@ -120,6 +121,7 @@ export function PeopleDetailsScreen({
   onPersonDebtAdded,
   onPersonDebtSettled,
   onPersonDebtDeleted,
+  inline = false,
 }: PeopleDetailsScreenProps) {
   const [filter, setFilter] = useState<PeopleFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -806,7 +808,14 @@ export function PeopleDetailsScreen({
     const paidPayables = payableItems.filter((p) => p.isPaid);
 
     return (
-      <li key={person.id} className="py-4 flex flex-col gap-3">
+      <li
+        key={person.id}
+        className={
+          inline
+            ? "desktop-glass-panel rounded-2xl p-4 flex flex-col gap-3 hover:border-white/20 transition-colors"
+            : "py-4 flex flex-col gap-3"
+        }
+      >
         {/* Linha principal clicável */}
         <div
           onClick={() => setExpandedPersonId(isExpanded ? null : person.id)}
@@ -1247,6 +1256,7 @@ export function PeopleDetailsScreen({
     <OverlayScreenShell
       isOpen={isOpen}
       onClose={onClose}
+      inline={inline}
       ariaLabel="Pessoas e rateios"
       isPrivacyHidden={isPrivacyHidden}
       onTogglePrivacy={onTogglePrivacy}
@@ -1277,22 +1287,40 @@ export function PeopleDetailsScreen({
         </div>
       }
     >
-      <div className="flex-1 overflow-y-auto no-scrollbar bg-black px-5 pb-10">
-        {/* Resumo Superior (2 cards centralizados com fundo escuro sóbrio) */}
-        <div className="pt-2 pb-5 border-b border-zinc-900 grid grid-cols-2 gap-3">
-          <div className="rounded-2xl bg-zinc-950 border border-white/[0.08] p-4 flex flex-col items-center text-center gap-1">
-            <span className="text-xs font-medium text-zinc-400 inline-flex items-center gap-1">
-              <ArrowDownLeft className="w-3.5 h-3.5 text-zinc-500" />
+      <div
+        className={
+          inline
+            ? "flex-1 space-y-5 pb-10"
+            : "flex-1 overflow-y-auto no-scrollbar bg-black px-5 pb-10"
+        }
+      >
+        {/* Resumo Superior */}
+        <div
+          className={
+            inline
+              ? "grid grid-cols-2 lg:grid-cols-4 gap-4"
+              : "pt-2 pb-5 border-b border-zinc-900 grid grid-cols-2 gap-3"
+          }
+        >
+          <div
+            className={
+              inline
+                ? "desktop-glass-panel rounded-2xl p-4 flex flex-col gap-1"
+                : "rounded-2xl bg-zinc-950 border border-white/[0.08] p-4 flex flex-col items-center text-center gap-1"
+            }
+          >
+            <span className="text-xs font-medium text-zinc-400 inline-flex items-center gap-1.5">
+              <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-400" />
               A receber (fatura)
             </span>
             <p
-              className={`text-xl sm:text-2xl font-extrabold tracking-tight text-white tabular-nums mt-0.5 ${
+              className={`text-xl sm:text-2xl font-extrabold tracking-tight text-emerald-400 tabular-nums mt-0.5 ${
                 isPrivacyHidden ? "balance-blur" : ""
               }`}
             >
               R$ {formatCurrency(totalOwed)}
             </p>
-            <p className="text-[11px] text-zinc-500 truncate max-w-full">
+            <p className="text-[11px] text-zinc-400 truncate max-w-full">
               {totalReceivableFuture > 0
                 ? `+ R$ ${formatCurrency(totalReceivableFuture)} futuro`
                 : debtorsCount > 0
@@ -1301,9 +1329,15 @@ export function PeopleDetailsScreen({
             </p>
           </div>
 
-          <div className="rounded-2xl bg-zinc-950 border border-white/[0.08] p-4 flex flex-col items-center text-center gap-1">
-            <span className="text-xs font-medium text-zinc-400 inline-flex items-center gap-1">
-              <ArrowUpRight className="w-3.5 h-3.5 text-zinc-500" />
+          <div
+            className={
+              inline
+                ? "desktop-glass-panel rounded-2xl p-4 flex flex-col gap-1"
+                : "rounded-2xl bg-zinc-950 border border-white/[0.08] p-4 flex flex-col items-center text-center gap-1"
+            }
+          >
+            <span className="text-xs font-medium text-zinc-400 inline-flex items-center gap-1.5">
+              <ArrowUpRight className="w-3.5 h-3.5 text-amber-400" />
               Você deve
             </span>
             <p
@@ -1313,7 +1347,7 @@ export function PeopleDetailsScreen({
             >
               R$ {formatCurrency(totalPayable)}
             </p>
-            <p className="text-[11px] text-zinc-500 truncate max-w-full">
+            <p className="text-[11px] text-zinc-400 truncate max-w-full">
               {totalPayable > 0 && nextGlobalPayableDueDate
                 ? `Próximo: ${formatDayMonthNumeric(nextGlobalPayableDueDate)}`
                 : creditorsCount > 0
@@ -1321,57 +1355,111 @@ export function PeopleDetailsScreen({
                 : "Nenhuma dívida"}
             </p>
           </div>
+
+          {inline && (
+            <div className="desktop-glass-panel rounded-2xl p-4 flex flex-col gap-1">
+              <span className="text-xs font-medium text-zinc-400">Saldo Líquido</span>
+              <p
+                className={`text-xl sm:text-2xl font-extrabold tracking-tight tabular-nums mt-0.5 ${
+                  totalOwed - totalPayable >= 0 ? "text-[#ccff00]" : "text-rose-400"
+                } ${isPrivacyHidden ? "balance-blur" : ""}`}
+              >
+                {totalOwed - totalPayable >= 0 ? "+" : "-"}R${" "}
+                {formatCurrency(Math.abs(totalOwed - totalPayable))}
+              </p>
+              <p className="text-[11px] text-zinc-400">
+                {summaries.length} {summaries.length === 1 ? "pessoa cadastrada" : "pessoas cadastradas"}
+              </p>
+            </div>
+          )}
+
+          {inline && (
+            <div className="desktop-glass-panel rounded-2xl p-4 flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white inline-flex items-center gap-1.5 truncate">
+                  <Sparkles className="w-3.5 h-3.5 text-[#ccff00] shrink-0" />
+                  Abater Pix
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoApplyOpenFinancePix}
+                  onClick={handleToggleAutoPix}
+                  className={`relative w-10 h-5 rounded-full transition-colors cursor-pointer shrink-0 ${
+                    autoApplyOpenFinancePix ? "bg-[#ccff00]" : "bg-zinc-800"
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full transition-transform ${
+                      autoApplyOpenFinancePix
+                        ? "translate-x-5 bg-black"
+                        : "translate-x-0 bg-zinc-400"
+                    }`}
+                  />
+                </button>
+              </div>
+              <p className="text-[11px] text-zinc-400 leading-snug">
+                {autoApplyOpenFinancePix
+                  ? totalPixAbated > 0
+                    ? `R$ ${formatCurrency(totalPixAbated)} abatido via Open Finance`
+                    : "Monitorando Pix recebidos e enviados"
+                  : "Abatimento automático desativado"}
+              </p>
+            </div>
+          )}
         </div>
 
-        {/* Toggle Abater Pix do Open Finance (sem fundo de card) */}
-        <div className="py-4 border-b border-zinc-900 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-              <span className="text-xs font-semibold text-white truncate">
-                Abater Pix do Open Finance
-              </span>
+        {/* Toggle Abater Pix do Open Finance (apenas mobile, no desktop já está no KPI grid) */}
+        {!inline && (
+          <div className="py-4 border-b border-zinc-900 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <span className="text-xs font-semibold text-white truncate">
+                  Abater Pix do Open Finance
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-500 truncate mt-0.5">
+                {autoApplyOpenFinancePix
+                  ? totalPixAbated > 0
+                    ? `R$ ${formatCurrency(totalPixAbated)} abatido automaticamente`
+                    : "Monitorando Pix recebidos e enviados"
+                  : "Abatimento automático desativado"}
+              </p>
             </div>
-            <p className="text-[11px] text-zinc-500 truncate mt-0.5">
-              {autoApplyOpenFinancePix
-                ? totalPixAbated > 0
-                  ? `R$ ${formatCurrency(totalPixAbated)} abatido automaticamente`
-                  : "Monitorando Pix recebidos e enviados"
-                : "Abatimento automático desativado"}
-            </p>
-          </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {ignoredPixTxIds.length > 0 && (
+            <div className="flex items-center gap-2 shrink-0">
+              {ignoredPixTxIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetIgnoredPix}
+                  title="Restaurar Pix ignorados"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-[10px] font-semibold text-zinc-300 cursor-pointer"
+                >
+                  <RotateCcw className="w-2.5 h-2.5" />
+                  {ignoredPixTxIds.length}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={handleResetIgnoredPix}
-                title="Restaurar Pix ignorados"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-[10px] font-semibold text-zinc-300 cursor-pointer"
-              >
-                <RotateCcw className="w-2.5 h-2.5" />
-                {ignoredPixTxIds.length}
-              </button>
-            )}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoApplyOpenFinancePix}
-              onClick={handleToggleAutoPix}
-              className={`relative w-10 h-6 rounded-full transition-colors cursor-pointer ${
-                autoApplyOpenFinancePix ? "bg-[#ccff00]" : "bg-zinc-800"
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform ${
-                  autoApplyOpenFinancePix
-                    ? "translate-x-4 bg-black"
-                    : "translate-x-0 bg-zinc-400"
+                role="switch"
+                aria-checked={autoApplyOpenFinancePix}
+                onClick={handleToggleAutoPix}
+                className={`relative w-10 h-6 rounded-full transition-colors cursor-pointer ${
+                  autoApplyOpenFinancePix ? "bg-[#ccff00]" : "bg-zinc-800"
                 }`}
-              />
-            </button>
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform ${
+                    autoApplyOpenFinancePix
+                      ? "translate-x-4 bg-black"
+                      : "translate-x-0 bg-zinc-400"
+                  }`}
+                />
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {errorMsg && !isAddOpen && !isAddDebtOpen && (
           <div className="py-3 border-b border-zinc-900 text-xs text-rose-400 flex items-center gap-2">
@@ -1381,35 +1469,43 @@ export function PeopleDetailsScreen({
         )}
 
         {/* Filtros e Busca */}
-        <div className="py-4 border-b border-zinc-900 space-y-3">
-          <SegmentedControl
-            size="sm"
-            variant="solid"
-            options={[
-              { value: "all", label: `Todas (${summaries.length})` },
-              { value: "owing", label: `Te devem (${debtorsCount})` },
-              { value: "i_owe", label: `Eu devo (${creditorsCount})` },
-              { value: "settled", label: `Em dia (${settledCount})` },
-            ]}
-            value={filter}
-            onChange={(val) => setFilter(val as PeopleFilter)}
-          />
+        <div
+          className={
+            inline
+              ? "desktop-glass-panel rounded-2xl p-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
+              : "py-4 border-b border-zinc-900 space-y-3"
+          }
+        >
+          <div className={inline ? "lg:max-w-md w-full" : "w-full"}>
+            <SegmentedControl
+              size="sm"
+              variant="solid"
+              options={[
+                { value: "all", label: `Todas (${summaries.length})` },
+                { value: "owing", label: `Te devem (${debtorsCount})` },
+                { value: "i_owe", label: `Eu devo (${creditorsCount})` },
+                { value: "settled", label: `Em dia (${settledCount})` },
+              ]}
+              value={filter}
+              onChange={(val) => setFilter(val as PeopleFilter)}
+            />
+          </div>
 
-          <div className="relative">
+          <div className={inline ? "relative w-full lg:w-80" : "relative"}>
             <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Buscar por nome, Pix ou telefone..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full h-10 pl-10 pr-4 rounded-full bg-zinc-950 border border-zinc-800 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600"
+              className="w-full h-10 pl-10 pr-4 rounded-xl bg-white/[0.04] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#ccff00]/50"
             />
           </div>
         </div>
 
-        {/* Lista de Pessoas (sem fundos de card) */}
+        {/* Lista / Grid de Pessoas */}
         {filteredSummaries.length === 0 ? (
-          <div className="py-16 text-center flex flex-col items-center gap-2">
+          <div className="py-16 text-center flex flex-col items-center gap-2 desktop-glass-panel rounded-2xl">
             <Users className="w-6 h-6 text-zinc-600" />
             <p className="text-sm font-semibold text-white">
               {people.length === 0 ? "Nenhuma pessoa cadastrada" : "Nenhum resultado encontrado"}
@@ -1421,15 +1517,23 @@ export function PeopleDetailsScreen({
             </p>
           </div>
         ) : (
-          <ul className="divide-y divide-zinc-900">{filteredSummaries.map(renderPersonRow)}</ul>
+          <ul
+            className={
+              inline
+                ? "grid grid-cols-1 lg:grid-cols-2 gap-4 items-start"
+                : "divide-y divide-zinc-900"
+            }
+          >
+            {filteredSummaries.map(renderPersonRow)}
+          </ul>
         )}
       </div>
 
-      {/* MODAL FULL-SCREEN DE NOVA / EDITAR PESSOA (Padrão Nova Transação) */}
+      {/* MODAL DE NOVA / EDITAR PESSOA (Centralizado no Desktop, Full-Screen no Mobile) */}
       {isAddOpen && (
         <Portal>
-          <div className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
-            <div className="w-full max-w-full sm:max-w-[460px] h-[100dvh] max-h-[100dvh] bg-black text-white flex flex-col animate-in slide-in-from-bottom duration-300 overflow-hidden sm:border-x sm:border-white/10 sm:shadow-2xl relative">
+          <div className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-sm flex justify-center md:items-center md:p-6 overflow-hidden select-none">
+            <div className="w-full max-w-full sm:max-w-[460px] md:max-w-lg h-[100dvh] md:h-auto md:max-h-[85vh] max-h-[100dvh] bg-[#0c0c10] text-white flex flex-col animate-in slide-in-from-bottom duration-300 overflow-hidden sm:border-x md:border md:border-white/15 md:rounded-2xl sm:shadow-2xl relative">
               <div className="shrink-0 px-5 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-3 border-b border-white/[0.08] relative flex items-center justify-center bg-black z-10">
                 <h2 className="text-base sm:text-[17px] font-bold text-white tracking-tight">
                   {editingPerson ? "Editar pessoa" : "Nova pessoa"}
@@ -1519,8 +1623,8 @@ export function PeopleDetailsScreen({
       {/* MODAL FULL-SCREEN "REGISTRAR O QUE EU DEVO" (Padrão Nova Transação) */}
       {isAddDebtOpen && (
         <Portal>
-          <div className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
-            <div className="w-full max-w-full sm:max-w-[460px] h-[100dvh] max-h-[100dvh] bg-black text-white flex flex-col animate-in slide-in-from-bottom duration-300 overflow-hidden sm:border-x sm:border-white/10 sm:shadow-2xl relative">
+          <div className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-sm flex justify-center md:items-center md:p-6 overflow-hidden select-none">
+            <div className="w-full max-w-full sm:max-w-[460px] md:max-w-lg h-[100dvh] md:h-auto md:max-h-[88vh] max-h-[100dvh] bg-[#0c0c10] text-white flex flex-col animate-in slide-in-from-bottom duration-300 overflow-hidden sm:border-x md:border md:border-white/15 md:rounded-2xl sm:shadow-2xl relative">
               <div className="shrink-0 px-5 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-3 border-b border-white/[0.08] relative flex items-center justify-center bg-black z-10">
                 <h2 className="text-base sm:text-[17px] font-bold text-white tracking-tight">
                   Registrar o que eu devo

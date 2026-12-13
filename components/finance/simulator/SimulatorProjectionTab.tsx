@@ -2,6 +2,17 @@
 
 import React, { useMemo, useState } from "react";
 import {
+  Area,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
   AlertTriangle,
   ChevronDown,
   ChevronLeft,
@@ -20,6 +31,7 @@ import {
   TwelveMonthProjectionResult,
   VariableSpendMode,
 } from "@/lib/timeMachine";
+import { DesktopChartTooltip } from "@/components/finance/desktop/DesktopChartCard";
 
 export type ChartMetric = "safeToSpend" | "netBalance" | "cardBills";
 
@@ -76,19 +88,6 @@ function formatCompactBRL(val: number): string {
   return `${sign}R$ ${Math.round(abs)}`;
 }
 
-function buildSmoothCurvePath(points: { x: number; y: number }[]): string {
-  if (points.length === 0) return "";
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
-  let d = `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`;
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[i];
-    const p1 = points[i + 1];
-    const midX = (p0.x + p1.x) / 2;
-    d += ` C ${midX.toFixed(2)} ${p0.y.toFixed(2)}, ${midX.toFixed(2)} ${p1.y.toFixed(2)}, ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`;
-  }
-  return d;
-}
-
 export function SimulatorProjectionTab({
   projection,
   horizonMonths,
@@ -143,50 +142,20 @@ export function SimulatorProjectionTab({
         ? m.simulatedNetBalance
         : m.simulatedCardBills;
 
-    const values = projection.months.flatMap((m) => [pickBase(m), pickSim(m)]);
-    if (chartMetric === "netBalance" && projection.minReserveTarget > 0) {
-      values.push(projection.minReserveTarget);
-    }
+    const data = projection.months.map((m, idx) => ({
+      idx,
+      label: m.shortLabel,
+      fullLabel: m.fullLabel,
+      base: Number(pickBase(m).toFixed(2)),
+      simulado: Number(pickSim(m).toFixed(2)),
+    }));
 
+    const values = data.flatMap((d) => [d.base, d.simulado]);
     const maxVal = Math.max(...values, 100);
     const minVal = Math.min(...values, 0);
-    const range = Math.max(maxVal - minVal, 1);
 
-    const svgWidth = 360;
-    const svgHeight = 108;
-    const padTop = 12;
-    const padBottom = 12;
-    const usableHeight = svgHeight - padTop - padBottom;
-    const count = Math.max(1, projection.months.length);
-
-    const toY = (val: number) =>
-      padTop + usableHeight - ((val - minVal) / range) * usableHeight;
-
-    const baselinePts = projection.months.map((m, idx) => ({
-      x: ((idx + 0.5) / count) * svgWidth,
-      y: toY(pickBase(m)),
-    }));
-    const simulatedPts = projection.months.map((m, idx) => ({
-      x: ((idx + 0.5) / count) * svgWidth,
-      y: toY(pickSim(m)),
-    }));
-
-    return {
-      maxVal,
-      minVal,
-      svgWidth,
-      svgHeight,
-      zeroY: minVal < 0 ? toY(0) : null,
-      reserveY:
-        chartMetric === "netBalance" && projection.minReserveTarget > 0
-          ? toY(projection.minReserveTarget)
-          : null,
-      baselinePath: buildSmoothCurvePath(baselinePts),
-      simulatedPath: buildSmoothCurvePath(simulatedPts),
-      baselinePts,
-      simulatedPts,
-    };
-  }, [projection.months, projection.minReserveTarget, chartMetric]);
+    return { data, maxVal, minVal };
+  }, [projection.months, chartMetric]);
 
   if (!selectedPoint) return null;
 
@@ -475,74 +444,95 @@ export function SimulatorProjectionTab({
           </span>
         </div>
 
-        {/* Gráfico SVG direto no fundo preto */}
-        <div className="pt-1">
-          <svg
-            viewBox={`0 0 ${chartModel.svgWidth} ${chartModel.svgHeight}`}
-            className="w-full h-[108px] overflow-visible"
-            role="img"
-            aria-label="Gráfico de projeção financeira"
-          >
-            {chartModel.zeroY !== null && (
-              <line
-                x1={0}
-                y1={chartModel.zeroY}
-                x2={chartModel.svgWidth}
-                y2={chartModel.zeroY}
-                stroke="rgba(244,63,94,0.35)"
-                strokeDasharray="3 3"
-                strokeWidth="1"
-              />
-            )}
-            {chartModel.reserveY !== null && (
-              <line
-                x1={0}
-                y1={chartModel.reserveY}
-                x2={chartModel.svgWidth}
-                y2={chartModel.reserveY}
-                stroke="rgba(251,191,36,0.5)"
-                strokeDasharray="4 4"
-                strokeWidth="1.2"
-              />
-            )}
-            <path
-              d={chartModel.baselinePath}
-              fill="none"
-              stroke={hasActiveScenarios ? "rgba(255,255,255,0.3)" : "#ccff00"}
-              strokeWidth={hasActiveScenarios ? "1.8" : "2.4"}
-              strokeDasharray={hasActiveScenarios ? "4 3" : undefined}
-            />
-            {hasActiveScenarios && (
-              <path
-                d={chartModel.simulatedPath}
-                fill="none"
-                stroke="#ccff00"
-                strokeWidth="2.4"
-              />
-            )}
-            {(hasActiveScenarios ? chartModel.simulatedPts : chartModel.baselinePts).map(
-              (pt, idx) => {
-                const isSel = idx === safeIndex;
-                return (
-                  <g
-                    key={projection.months[idx]?.monthKey || idx}
-                    onClick={() => onSelectMonthIndex(idx)}
-                    className="cursor-pointer"
-                  >
-                    <circle cx={pt.x} cy={pt.y} r={10} fill="transparent" />
-                    <circle
-                      cx={pt.x}
-                      cy={pt.y}
-                      r={isSel ? 5 : horizonMonths <= 12 ? 2.5 : 1.8}
-                      fill={isSel ? "#ccff00" : "rgba(204,255,0,0.7)"}
-                      stroke={isSel ? "#000" : "none"}
-                      strokeWidth={isSel ? 1.5 : 0}
+        {/* Gráfico Recharts interativo por toque */}
+        <div className="pt-2">
+          <div className="w-full h-[175px]" role="img" aria-label="Gráfico de projeção financeira">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart
+                data={chartModel.data}
+                margin={{ top: 8, right: 6, left: -18, bottom: 0 }}
+                onClick={(state) => {
+                  if (state && typeof state.activeTooltipIndex === "number") {
+                    onSelectMonthIndex(state.activeTooltipIndex);
+                  }
+                }}
+              >
+                <defs>
+                  <linearGradient id="mobileSimAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#ccff00" stopOpacity={0.28} />
+                    <stop offset="95%" stopColor="#ccff00" stopOpacity={0.0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: "#71717a", fontSize: 10 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
+                  tick={{ fill: "#71717a", fontSize: 10 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip
+                  content={<DesktopChartTooltip isPrivacyHidden={isPrivacyHidden} />}
+                  cursor={{ stroke: "rgba(255,255,255,0.18)", strokeDasharray: "3 3" }}
+                />
+                {chartModel.minVal < 0 && (
+                  <ReferenceLine y={0} stroke="rgba(244,63,94,0.4)" strokeDasharray="3 3" />
+                )}
+                {chartMetric === "netBalance" && projection.minReserveTarget > 0 && (
+                  <ReferenceLine
+                    y={projection.minReserveTarget}
+                    stroke="#fbbf24"
+                    strokeDasharray="4 4"
+                  />
+                )}
+                {!hasActiveScenarios ? (
+                  <Area
+                    type="monotone"
+                    dataKey="base"
+                    name={
+                      chartMetric === "netBalance"
+                        ? "Saldo"
+                        : chartMetric === "cardBills"
+                        ? "Faturas"
+                        : "Sobra"
+                    }
+                    stroke="#ccff00"
+                    strokeWidth={2.2}
+                    fill="url(#mobileSimAreaGrad)"
+                    dot={{ r: 2.5, fill: "#ccff00", strokeWidth: 0 }}
+                    activeDot={{ r: 5, fill: "#ccff00", stroke: "#000", strokeWidth: 2 }}
+                  />
+                ) : (
+                  <>
+                    <Line
+                      type="monotone"
+                      dataKey="base"
+                      name="Base"
+                      stroke="rgba(255,255,255,0.4)"
+                      strokeDasharray="4 3"
+                      strokeWidth={1.8}
+                      dot={false}
                     />
-                  </g>
-                );
-              }
-            )}
-          </svg>
+                    <Area
+                      type="monotone"
+                      dataKey="simulado"
+                      name="Simulado"
+                      stroke="#ccff00"
+                      strokeWidth={2.4}
+                      fill="url(#mobileSimAreaGrad)"
+                      dot={{ r: 2.5, fill: "#ccff00", strokeWidth: 0 }}
+                      activeDot={{ r: 5, fill: "#ccff00", stroke: "#000", strokeWidth: 2 }}
+                    />
+                  </>
+                )}
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
 
           {/* Seletor horizontal de meses */}
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2">

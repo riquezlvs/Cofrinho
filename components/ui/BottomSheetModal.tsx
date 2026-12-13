@@ -12,6 +12,7 @@ export interface BottomSheetModalProps {
   headerLeft?: React.ReactNode;
   ariaLabel?: string;
   maxHeightClass?: string;
+  desktopMaxWidthClass?: string;
   zIndexClass?: string;
   noPadding?: boolean;
   children: React.ReactNode;
@@ -19,6 +20,7 @@ export interface BottomSheetModalProps {
 
 /**
  * Bottom sheet / modal padrão do Cofrinho com superfície Liquid Glass.
+ * No mobile (< 768px) atua como bottom sheet; no desktop (>= 768px) como dialog centralizado amplo.
  */
 export function BottomSheetModal({
   isOpen,
@@ -28,6 +30,7 @@ export function BottomSheetModal({
   headerLeft,
   ariaLabel,
   maxHeightClass = "max-h-[88vh]",
+  desktopMaxWidthClass = "md:max-w-xl",
   zIndexClass = "z-[110]",
   noPadding = false,
   children,
@@ -63,10 +66,10 @@ export function BottomSheetModal({
         }}
       >
         <div
-          className={`w-full max-w-[460px] ${maxHeightClass} liquid-glass-sheet rounded-t-[32px] sm:rounded-[32px] text-white flex flex-col overflow-hidden shadow-2xl`}
+          className={`w-full max-w-[460px] ${desktopMaxWidthClass} ${maxHeightClass} liquid-glass-sheet rounded-t-[32px] sm:rounded-[32px] md:rounded-2xl text-white flex flex-col overflow-hidden shadow-2xl`}
         >
-          {/* Handle bar */}
-          <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mt-2.5 mb-1 shrink-0" />
+          {/* Handle bar (apenas mobile) */}
+          <div className="w-10 h-1 rounded-full bg-white/20 mx-auto mt-2.5 mb-1 shrink-0 md:hidden" />
 
           {hasHeader && (
             <div className="flex items-center justify-between px-5 pt-2 pb-3 border-b border-white/[0.08] shrink-0">

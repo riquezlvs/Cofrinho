@@ -35,6 +35,7 @@ interface SubscriptionsDetailsScreenProps {
   onTogglePrivacy: () => void;
   onSelectTransaction?: (txId: string) => void;
   onSubscriptionAdded?: (newItem: SubscriptionItem) => void;
+  inline?: boolean;
 }
 
 const MONTH_NAMES = [
@@ -96,6 +97,7 @@ export function SubscriptionsDetailsScreen({
   onTogglePrivacy,
   onSelectTransaction,
   onSubscriptionAdded,
+  inline = false,
 }: SubscriptionsDetailsScreenProps) {
   const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
   const [calendarSubMode, setCalendarSubMode] = useState<"mensal" | "diaria">("mensal");
@@ -392,6 +394,7 @@ export function SubscriptionsDetailsScreen({
     <OverlayScreenShell
       isOpen={isOpen}
       onClose={onClose}
+      inline={inline}
       ariaLabel="Assinaturas"
       isPrivacyHidden={isPrivacyHidden}
       onTogglePrivacy={onTogglePrivacy}

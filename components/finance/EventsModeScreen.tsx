@@ -38,6 +38,7 @@ export interface EventsModeScreenProps {
   isPrivacyHidden: boolean;
   onTogglePrivacy: () => void;
   onSelectTransaction?: (txId: string) => void;
+  inline?: boolean;
 }
 
 type EventsTab = "active" | "archived";
@@ -64,6 +65,7 @@ export function EventsModeScreen({
   isPrivacyHidden,
   onTogglePrivacy,
   onSelectTransaction,
+  inline = false,
 }: EventsModeScreenProps) {
   const [events, setEvents] = useState<FinanceEvent[]>([]);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
@@ -369,6 +371,7 @@ export function EventsModeScreen({
     <OverlayScreenShell
       isOpen={isOpen}
       onClose={onClose}
+      inline={inline}
       ariaLabel="Modo Viagem e Eventos"
       isPrivacyHidden={isPrivacyHidden}
       onTogglePrivacy={onTogglePrivacy}
@@ -391,27 +394,74 @@ export function EventsModeScreen({
         </button>
       }
     >
-      <div className="flex-1 overflow-y-auto no-scrollbar bg-black px-5 pb-10">
+      <div
+        className={
+          inline
+            ? "flex-1 space-y-5 pb-10"
+            : "flex-1 overflow-y-auto no-scrollbar bg-black px-5 pb-10"
+        }
+      >
         {/* Hero Summary */}
-        <div className="pt-2 pb-5 border-b border-zinc-900 space-y-1">
-          <span className="text-xs font-medium text-zinc-400">
-            {activeTab === "active" ? "Total em viagens e eventos ativos" : "Total em encerrados"}
-          </span>
-          <h2
-            className={`text-3xl font-extrabold tracking-tight text-white tabular-nums ${
-              isPrivacyHidden ? "balance-blur" : ""
-            }`}
-          >
-            R$ {formatCurrency(totalTabSpent)}
-          </h2>
-          <p className="text-xs text-zinc-500">
-            {activeCount} {activeCount === 1 ? "evento ativo" : "eventos ativos"} •{" "}
-            {isolatedActiveCount}{" "}
-            {isolatedActiveCount === 1
-              ? "isolado da média mensal"
-              : "isolados da média mensal"}
-          </p>
-        </div>
+        {inline ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="desktop-glass-panel rounded-2xl p-4 space-y-1">
+              <span className="text-xs font-medium text-zinc-400">
+                {activeTab === "active"
+                  ? "Total em viagens e eventos ativos"
+                  : "Total em eventos encerrados"}
+              </span>
+              <h2
+                className={`text-2xl font-extrabold tracking-tight text-white tabular-nums ${
+                  isPrivacyHidden ? "balance-blur" : ""
+                }`}
+              >
+                R$ {formatCurrency(totalTabSpent)}
+              </h2>
+            </div>
+
+            <div className="desktop-glass-panel rounded-2xl p-4 space-y-1">
+              <span className="text-xs font-medium text-zinc-400">Eventos ativos</span>
+              <div className="text-2xl font-extrabold text-[#ccff00] tabular-nums">
+                {activeCount}
+              </div>
+              <p className="text-[11px] text-zinc-400">
+                {archivedCount} {archivedCount === 1 ? "encerrado" : "encerrados"} no histórico
+              </p>
+            </div>
+
+            <div className="desktop-glass-panel rounded-2xl p-4 space-y-1">
+              <span className="text-xs font-medium text-zinc-400">Isolados da média mensal</span>
+              <div className="text-2xl font-extrabold text-sky-400 tabular-nums">
+                {isolatedActiveCount}
+              </div>
+              <p className="text-[11px] text-zinc-400">
+                Não distorcem seu gasto mensal recorrente
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="pt-2 pb-5 border-b border-zinc-900 space-y-1">
+            <span className="text-xs font-medium text-zinc-400">
+              {activeTab === "active"
+                ? "Total em viagens e eventos ativos"
+                : "Total em encerrados"}
+            </span>
+            <h2
+              className={`text-3xl font-extrabold tracking-tight text-white tabular-nums ${
+                isPrivacyHidden ? "balance-blur" : ""
+              }`}
+            >
+              R$ {formatCurrency(totalTabSpent)}
+            </h2>
+            <p className="text-xs text-zinc-500">
+              {activeCount} {activeCount === 1 ? "evento ativo" : "eventos ativos"} •{" "}
+              {isolatedActiveCount}{" "}
+              {isolatedActiveCount === 1
+                ? "isolado da média mensal"
+                : "isolados da média mensal"}
+            </p>
+          </div>
+        )}
 
         {errorMsg && !isCreateOpen && (
           <div className="py-3 border-b border-zinc-900 text-xs text-rose-400">
@@ -419,17 +469,25 @@ export function EventsModeScreen({
           </div>
         )}
 
-        <div className="py-4 border-b border-zinc-900">
-          <SegmentedControl
-            size="sm"
-            variant="solid"
-            options={[
-              { value: "active", label: `Ativos (${activeCount})` },
-              { value: "archived", label: `Encerrados (${archivedCount})` },
-            ]}
-            value={activeTab}
-            onChange={(val) => setActiveTab(val)}
-          />
+        <div
+          className={
+            inline
+              ? "desktop-glass-panel rounded-2xl p-3 flex items-center justify-between gap-3"
+              : "py-4 border-b border-zinc-900"
+          }
+        >
+          <div className={inline ? "w-72" : "w-full"}>
+            <SegmentedControl
+              size="sm"
+              variant="solid"
+              options={[
+                { value: "active", label: `Ativos (${activeCount})` },
+                { value: "archived", label: `Encerrados (${archivedCount})` },
+              ]}
+              value={activeTab}
+              onChange={(val) => setActiveTab(val)}
+            />
+          </div>
         </div>
 
         {isLoading ? (
@@ -438,14 +496,18 @@ export function EventsModeScreen({
             <span className="text-xs font-medium">Carregando eventos...</span>
           </div>
         ) : filteredEvents.length === 0 ? (
-          <div className="py-16 text-center flex flex-col items-center gap-2.5">
+          <div
+            className={`py-16 text-center flex flex-col items-center gap-2.5 ${
+              inline ? "desktop-glass-panel rounded-2xl" : ""
+            }`}
+          >
             <Plane className="w-6 h-6 text-zinc-600" />
             <p className="text-sm font-semibold text-white">
               {activeTab === "active"
                 ? "Nenhum evento ou viagem ativo"
                 : "Nenhum evento encerrado"}
             </p>
-            <p className="text-xs text-zinc-500 max-w-[260px]">
+            <p className="text-xs text-zinc-500 max-w-[320px]">
               {activeTab === "active"
                 ? "Agrupe despesas de viagens, festas ou projetos para acompanhar o orçamento sem distorcer sua média mensal."
                 : "Eventos encerrados aparecem aqui para você consultar o histórico."}
@@ -457,7 +519,7 @@ export function EventsModeScreen({
                   resetCreateForm();
                   setIsCreateOpen(true);
                 }}
-                className="mt-1 h-10 px-5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="mt-1 h-10 px-5 rounded-full bg-[#ccff00] hover:brightness-110 text-black text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 Criar primeiro evento
@@ -465,7 +527,13 @@ export function EventsModeScreen({
             )}
           </div>
         ) : (
-          <ul className="divide-y divide-zinc-900">
+          <ul
+            className={
+              inline
+                ? "grid grid-cols-1 lg:grid-cols-2 gap-4 items-start"
+                : "divide-y divide-zinc-900"
+            }
+          >
             {filteredEvents.map(
               ({
                 event,
@@ -502,7 +570,14 @@ export function EventsModeScreen({
                     : null;
 
                 return (
-                  <li key={event.id} className="py-4 flex flex-col gap-3">
+                  <li
+                    key={event.id}
+                    className={
+                      inline
+                        ? "desktop-glass-panel rounded-2xl p-5 flex flex-col gap-3 hover:border-white/20 transition-colors"
+                        : "py-4 flex flex-col gap-3"
+                    }
+                  >
                     <div
                       onClick={() => setExpandedEventId(isExpanded ? null : event.id)}
                       className="space-y-3 cursor-pointer"
@@ -767,8 +842,8 @@ export function EventsModeScreen({
       {/* MODAL FULL-SCREEN CRIAR NOVO EVENTO / VIAGEM (Padrão Nova Transação) */}
       {isCreateOpen && (
         <Portal>
-          <div className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
-            <div className="w-full max-w-full sm:max-w-[460px] h-[100dvh] max-h-[100dvh] bg-black text-white flex flex-col animate-in slide-in-from-bottom duration-300 overflow-hidden sm:border-x sm:border-white/10 sm:shadow-2xl relative">
+          <div className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-sm flex justify-center md:items-center md:p-6 overflow-hidden select-none">
+            <div className="w-full max-w-full sm:max-w-[460px] md:max-w-lg h-[100dvh] md:h-auto md:max-h-[88vh] max-h-[100dvh] bg-[#0c0c10] text-white flex flex-col animate-in slide-in-from-bottom duration-300 overflow-hidden sm:border-x md:border md:border-white/15 md:rounded-2xl sm:shadow-2xl relative">
               <div className="shrink-0 px-5 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-3 border-b border-white/[0.08] relative flex items-center justify-center bg-black z-10">
                 <h2 className="text-base sm:text-[17px] font-bold text-white tracking-tight">
                   Novo evento ou viagem
@@ -910,8 +985,8 @@ export function EventsModeScreen({
       {/* MODAL FULL-SCREEN VINCULAR TRANSAÇÕES */}
       {linkingEvent && (
         <Portal>
-          <div className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-sm flex justify-center overflow-hidden select-none">
-            <div className="w-full max-w-full sm:max-w-[460px] h-[100dvh] max-h-[100dvh] bg-black text-white flex flex-col animate-in slide-in-from-bottom duration-300 overflow-hidden sm:border-x sm:border-white/10 sm:shadow-2xl relative">
+          <div className="fixed inset-0 z-[130] bg-black/80 backdrop-blur-sm flex justify-center md:items-center md:p-6 overflow-hidden select-none">
+            <div className="w-full max-w-full sm:max-w-[460px] md:max-w-lg h-[100dvh] md:h-auto md:max-h-[88vh] max-h-[100dvh] bg-[#0c0c10] text-white flex flex-col animate-in slide-in-from-bottom duration-300 overflow-hidden sm:border-x md:border md:border-white/15 md:rounded-2xl sm:shadow-2xl relative">
               <div className="shrink-0 px-5 sm:px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-3 border-b border-white/[0.08] relative flex items-center justify-center bg-black z-10">
                 <h2 className="text-base sm:text-[17px] font-bold text-white tracking-tight truncate px-10">
                   Vincular • {linkingEvent.name}

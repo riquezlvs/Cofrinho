@@ -4,13 +4,11 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
-  Bell,
   Building2,
   Camera,
   Check,
   CheckCircle2,
   Copy,
-  History,
   KeyRound,
   Laptop,
   Loader2,
@@ -25,12 +23,14 @@ import {
   ShieldCheck,
   Trash2,
   Unlock,
-  User,
-  X,
 } from "lucide-react";
 import { createClient as createBrowserSupabase } from "@/lib/supabase/client";
+import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
 export interface SettingsSecurityScreenProps {
+  isOpen?: boolean;
+  inline?: boolean;
   onClose?: () => void;
   onAvatarUpdated?: (avatarUrl: string | null) => void;
 }
@@ -201,6 +201,8 @@ async function resizeImageFileToDataUrl(file: File): Promise<string> {
 }
 
 export function SettingsSecurityScreen({
+  isOpen = true,
+  inline = false,
   onClose,
   onAvatarUpdated,
 }: SettingsSecurityScreenProps) {
@@ -318,6 +320,7 @@ export function SettingsSecurityScreen({
   }, [applyOverview]);
 
   useEffect(() => {
+    if (!isOpen && !inline) return;
     let active = true;
 
     fetch("/api/security/settings")
@@ -370,7 +373,7 @@ export function SettingsSecurityScreen({
     return () => {
       active = false;
     };
-  }, [applyOverview]);
+  }, [applyOverview, inline, isOpen]);
 
   const handleAvatarSelected = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -949,926 +952,846 @@ export function SettingsSecurityScreen({
   );
 
   return (
-    <div className="flex flex-col gap-4 text-white">
-      {/* Header do modal */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-full bg-[#ccff00]/15 border border-[#ccff00]/40 flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-4 h-4 text-[#ccff00]" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-base font-extrabold tracking-tight text-white truncate">
-              Central de Segurança
-            </h2>
-            <p className="text-[11px] text-zinc-400 truncate">
-              Conta, alertas, 2FA, Open Finance e auditoria
-            </p>
-          </div>
-        </div>
-        {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar configurações"
-            className="w-9 h-9 rounded-full liquid-glass-btn flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer shrink-0"
+    <OverlayScreenShell
+      isOpen={isOpen}
+      inline={inline}
+      onClose={onClose ?? (() => {})}
+      ariaLabel="Configurações e Segurança"
+      ambientVariant="none"
+      centerSlot={
+        inline ? undefined : (
+          <span className="text-sm font-semibold text-white tracking-tight">
+            Configurações
+          </span>
+        )
+      }
+    >
+      {/* Tabs fixas no topo (preto puro + SegmentedControl sólido) */}
+      <div className={inline ? "pb-4 shrink-0" : "px-4 sm:px-5 pb-3 shrink-0 bg-black"}>
+        <SegmentedControl
+          size="sm"
+          variant="solid"
+          options={[
+            { value: "conta", label: "Conta" },
+            { value: "alertas", label: "Alertas" },
+            { value: "mfa", label: "2FA & Bancos" },
+            { value: "auditoria", label: "Auditoria" },
+          ]}
+          value={activeTab}
+          onChange={(val) => {
+            setActiveTab(val as SettingsTab);
+            setFeedback(null);
+          }}
+        />
+      </div>
+
+      {/* Conteúdo rolável */}
+      <div
+        className={
+          inline
+            ? "flex-1 pb-10 text-white"
+            : "flex-1 overflow-y-auto no-scrollbar bg-black px-5 pb-10 text-white"
+        }
+      >
+        {/* Feedback global */}
+        {feedback && (
+          <div
+            role={feedback.type === "error" ? "alert" : "status"}
+            className={`py-3 mb-2 border-b border-zinc-900 text-xs font-semibold flex items-start gap-2 ${
+              feedback.type === "error" ? "text-rose-400" : "text-emerald-400"
+            }`}
           >
-            <X className="w-4 h-4" />
-          </button>
+            {feedback.type === "error" ? (
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            )}
+            <span>{feedback.message}</span>
+          </div>
         )}
-      </div>
 
-      {/* Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-        {(
-          [
-            { id: "conta", label: "Conta", Icon: User },
-            { id: "alertas", label: "Alertas", Icon: Bell },
-            { id: "mfa", label: "2FA & Bancos", Icon: KeyRound },
-            { id: "auditoria", label: "Auditoria", Icon: History },
-          ] as const
-        ).map(({ id, label, Icon }) => {
-          const isActive = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                setActiveTab(id);
-                setFeedback(null);
-              }}
-              className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                isActive
-                  ? "bg-[#ccff00] text-black shadow-[0_0_16px_rgba(204,255,0,0.3)]"
-                  : "liquid-glass-pill text-zinc-300 hover:text-white"
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              {label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Feedback global */}
-      {feedback && (
-        <div
-          role={feedback.type === "error" ? "alert" : "status"}
-          className={`rounded-[20px] px-4 py-3 text-xs font-medium flex items-start gap-2.5 ${
-            feedback.type === "error"
-              ? "bg-rose-500/15 border border-rose-500/35 text-rose-200"
-              : "bg-lime-400/15 border border-lime-400/35 text-[#ccff00]"
-          }`}
-        >
-          {feedback.type === "error" ? (
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-          )}
-          <span>{feedback.message}</span>
-        </div>
-      )}
-
-      {loading && !overview ? (
-        <div className="py-12 flex flex-col items-center justify-center gap-3 text-zinc-400">
-          <Loader2 className="w-6 h-6 animate-spin text-[#ccff00]" />
-          <span className="text-xs">Carregando dados de segurança...</span>
-        </div>
-      ) : (
-        <>
-          {/* ABA 1: CONTA */}
-          {activeTab === "conta" && overview && (
-            <div className="flex flex-col gap-4">
-              {/* Perfil + Badges */}
-              <div className="liquid-glass-card rounded-[24px] p-4 flex items-center gap-3.5">
-                <div className="relative shrink-0">
-                  <button
-                    type="button"
-                    disabled={avatarSaving}
-                    onClick={() => avatarInputRef.current?.click()}
-                    aria-label="Trocar foto de perfil"
-                    className="w-16 h-16 rounded-full p-0.5 liquid-glass relative group overflow-hidden cursor-pointer disabled:opacity-60"
-                  >
-                    {overview.user.avatarUrl ? (
-                      <img
-                        src={overview.user.avatarUrl}
-                        alt={overview.user.name}
-                        className="w-full h-full rounded-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full rounded-full bg-gradient-to-tr from-indigo-900 via-purple-700 to-pink-500 flex items-center justify-center text-2xl font-black select-none">
-                        🐺
-                      </div>
-                    )}
-                    <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-full">
-                      {avatarSaving ? (
-                        <Loader2 className="w-4 h-4 text-white animate-spin" />
-                      ) : (
-                        <Camera className="w-4 h-4 text-white" />
-                      )}
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={avatarSaving}
-                    onClick={() => avatarInputRef.current?.click()}
-                    aria-label="Selecionar nova foto"
-                    className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#ccff00] text-black flex items-center justify-center border-2 border-black shadow-md cursor-pointer disabled:opacity-60"
-                  >
-                    {avatarSaving ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <Camera className="w-3 h-3" />
-                    )}
-                  </button>
-                  <input
-                    ref={avatarInputRef}
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={(e) => void handleAvatarSelected(e)}
-                    className="hidden"
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-bold text-white truncate">
-                    {overview.user.name}
-                  </h3>
-                  <p className="text-xs text-zinc-400 truncate">
-                    {overview.user.email || "Sem e-mail"}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+        {loading && !overview ? (
+          <div className="py-16 flex flex-col items-center justify-center gap-3 text-zinc-500">
+            <Loader2 className="w-5 h-5 animate-spin text-zinc-400" />
+            <span className="text-xs">Carregando configurações...</span>
+          </div>
+        ) : (
+          <>
+            {/* ABA 1: CONTA */}
+            {activeTab === "conta" && overview && (
+              <div className="flex flex-col divide-y divide-zinc-900">
+                {/* Perfil */}
+                <div className="py-5 flex items-center gap-4">
+                  <div className="relative shrink-0">
                     <button
                       type="button"
                       disabled={avatarSaving}
                       onClick={() => avatarInputRef.current?.click()}
-                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-white/10 hover:bg-white/15 text-white border border-white/15 cursor-pointer disabled:opacity-50"
+                      aria-label="Trocar foto de perfil"
+                      className="w-16 h-16 rounded-full p-0.5 bg-zinc-900 border border-white/10 relative group overflow-hidden cursor-pointer disabled:opacity-60"
                     >
-                      <Camera className="w-3 h-3 text-[#ccff00]" />
-                      Trocar foto
+                      {overview.user.avatarUrl ? (
+                        <img
+                          src={overview.user.avatarUrl}
+                          alt={overview.user.name}
+                          className="w-full h-full rounded-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full rounded-full bg-zinc-800 flex items-center justify-center text-2xl font-black select-none">
+                          🐺
+                        </div>
+                      )}
+                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-full">
+                        {avatarSaving ? (
+                          <Loader2 className="w-4 h-4 text-white animate-spin" />
+                        ) : (
+                          <Camera className="w-4 h-4 text-white" />
+                        )}
+                      </div>
                     </button>
-                    {overview.user.avatarUrl && (
+                    <button
+                      type="button"
+                      disabled={avatarSaving}
+                      onClick={() => avatarInputRef.current?.click()}
+                      aria-label="Selecionar nova foto"
+                      className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#ccff00] text-black flex items-center justify-center border-2 border-black cursor-pointer disabled:opacity-60"
+                    >
+                      {avatarSaving ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Camera className="w-3 h-3" />
+                      )}
+                    </button>
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(e) => void handleAvatarSelected(e)}
+                      className="hidden"
+                    />
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-base font-bold text-white truncate">
+                      {overview.user.name}
+                    </h3>
+                    <p className="text-xs text-zinc-500 truncate">
+                      {overview.user.email || "Sem e-mail"}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 mt-2">
                       <button
                         type="button"
                         disabled={avatarSaving}
-                        onClick={() => void handleRemoveAvatar()}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 cursor-pointer disabled:opacity-50"
+                        onClick={() => avatarInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-zinc-900 hover:bg-zinc-800 text-white border border-white/10 cursor-pointer disabled:opacity-50 transition-colors"
                       >
-                        Remover foto
+                        <Camera className="w-3 h-3 text-zinc-400" />
+                        Trocar foto
                       </button>
-                    )}
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                      <ShieldCheck className="w-3 h-3" />
-                      Proteção RLS Ativa
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                        overview.allowlistEnabled
-                          ? "bg-[#ccff00]/15 text-[#ccff00] border-[#ccff00]/30"
-                          : "bg-zinc-800 text-zinc-300 border-white/10"
-                      }`}
-                    >
-                      <Shield className="w-3 h-3" />
-                      {overview.allowlistEnabled
-                        ? "Allowlist Ativa"
-                        : "Allowlist Aberta"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Alterar senha */}
-              <form
-                onSubmit={handlePasswordChange}
-                className="liquid-glass-card rounded-[24px] p-4 flex flex-col gap-3"
-              >
-                <div className="flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-[#ccff00]" />
-                  <h4 className="text-sm font-bold text-white">Alterar senha</h4>
-                </div>
-                <div className="grid grid-cols-1 gap-2.5">
-                  <input
-                    type="password"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Nova senha (mín. 6 caracteres)"
-                    autoComplete="new-password"
-                    minLength={6}
-                    className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-xs text-white placeholder:text-zinc-500"
-                  />
-                  <input
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Confirmar nova senha"
-                    autoComplete="new-password"
-                    minLength={6}
-                    className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-xs text-white placeholder:text-zinc-500"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={
-                    passwordSaving || !newPassword || !confirmPassword
-                  }
-                  className="w-full h-10 rounded-full liquid-glass-btn text-xs font-bold text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  {passwordSaving ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Check className="w-3.5 h-3.5 text-[#ccff00]" />
-                  )}
-                  Atualizar senha
-                </button>
-              </form>
-
-              {/* Sessões */}
-              <div className="liquid-glass-card rounded-[24px] p-4 flex flex-col gap-2.5">
-                <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                  <LogOut className="w-4 h-4 text-zinc-300" />
-                  Sessões ativas
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={sessionBusy !== null}
-                    onClick={() => handleLogout("local")}
-                    className="h-10 px-4 rounded-full liquid-glass-btn text-xs font-semibold text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                  >
-                    {sessionBusy === "local" ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <LogOut className="w-3.5 h-3.5" />
-                    )}
-                    Sair deste aparelho
-                  </button>
-                  <button
-                    type="button"
-                    disabled={sessionBusy !== null}
-                    onClick={() => handleLogout("global")}
-                    className="h-10 px-4 rounded-full liquid-glass-btn text-xs font-semibold text-amber-200 border-amber-400/25 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                  >
-                    {sessionBusy === "global" ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <LogOut className="w-3.5 h-3.5" />
-                    )}
-                    Encerrar todas as sessões
-                  </button>
-                </div>
-              </div>
-
-              {/* Modo Pânico */}
-              {overview.settings.account_locked ? (
-                <form
-                  onSubmit={handlePanicUnlock}
-                  className="rounded-[24px] bg-rose-500/15 border border-rose-500/35 p-4 flex flex-col gap-3"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-                    <div>
-                      <h4 className="text-sm font-bold text-rose-200">
-                        Modo Pânico ativo
-                      </h4>
-                      <p className="text-xs text-rose-200/80 mt-0.5">
-                        {overview.settings.locked_reason ||
-                          "Sua conta está bloqueada. Digite sua senha para desbloquear."}
-                      </p>
-                    </div>
-                  </div>
-                  <input
-                    type="password"
-                    value={unlockPassword}
-                    onChange={(e) => setUnlockPassword(e.target.value)}
-                    placeholder="Digite sua senha atual para desbloquear"
-                    required
-                    minLength={6}
-                    className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-xs text-white placeholder:text-zinc-500"
-                  />
-                  <button
-                    type="submit"
-                    disabled={panicBusy || unlockPassword.length < 6}
-                    className="w-full h-11 rounded-full liquid-glass-btn-accent text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                  >
-                    {panicBusy ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Unlock className="w-4 h-4" />
-                    )}
-                    Desbloquear conta
-                  </button>
-                </form>
-              ) : (
-                <div className="rounded-[24px] bg-rose-950/35 border border-rose-500/30 p-4 flex flex-col gap-3">
-                  <div className="flex items-start gap-2.5">
-                    <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-                    <div>
-                      <h4 className="text-sm font-bold text-rose-200">
-                        Botão de Pânico
-                      </h4>
-                      <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
-                        Trava imediatamente sua conta, revoga todos os
-                        dispositivos confiáveis e encerra todas as sessões.
-                      </p>
-                    </div>
-                  </div>
-
-                  {!confirmPanic ? (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmPanic(true)}
-                      className="w-full h-11 rounded-full liquid-glass-btn-danger text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <AlertTriangle className="w-4 h-4" />
-                      Travar Conta Agora
-                    </button>
-                  ) : (
-                    <div className="flex flex-col gap-2">
-                      <p className="text-xs font-semibold text-rose-200">
-                        Tem certeza? Você precisará fazer login novamente e
-                        confirmar sua senha para desbloquear.
-                      </p>
-                      <div className="flex items-center gap-2">
+                      {overview.user.avatarUrl && (
                         <button
                           type="button"
-                          onClick={() => setConfirmPanic(false)}
-                          disabled={panicBusy}
-                          className="flex-1 h-10 rounded-full liquid-glass-btn text-xs font-semibold text-zinc-300 cursor-pointer"
+                          disabled={avatarSaving}
+                          onClick={() => void handleRemoveAvatar()}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold bg-zinc-900 hover:bg-rose-950 text-rose-400 border border-white/10 cursor-pointer disabled:opacity-50 transition-colors"
+                        >
+                          Remover
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-[11px] text-zinc-500">
+                      <span className="inline-flex items-center gap-1">
+                        <ShieldCheck className="w-3 h-3 text-zinc-400" />
+                        RLS ativa
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Shield className="w-3 h-3 text-zinc-400" />
+                        {overview.allowlistEnabled ? "Allowlist ativa" : "Allowlist aberta"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Alterar senha */}
+                <form onSubmit={handlePasswordChange} className="py-5 flex flex-col gap-3">
+                  <div className="flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-zinc-400" />
+                    <h4 className="text-sm font-bold text-white">Alterar senha</h4>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5">
+                    <input
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Nova senha (mín. 6 caracteres)"
+                      autoComplete="new-password"
+                      minLength={6}
+                      className="w-full h-11 px-4 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600"
+                    />
+                    <input
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Confirmar nova senha"
+                      autoComplete="new-password"
+                      minLength={6}
+                      className="w-full h-11 px-4 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={passwordSaving || !newPassword || !confirmPassword}
+                    className="w-full h-11 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 transition-colors"
+                  >
+                    {passwordSaving ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5 text-zinc-300" />
+                    )}
+                    Atualizar senha
+                  </button>
+                </form>
+
+                {/* Sessões */}
+                <div className="py-5 flex flex-col gap-3">
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                    <LogOut className="w-4 h-4 text-zinc-400" />
+                    Sessões ativas
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={sessionBusy !== null}
+                      onClick={() => handleLogout("local")}
+                      className="h-10 px-4 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
+                    >
+                      {sessionBusy === "local" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <LogOut className="w-3.5 h-3.5 text-zinc-400" />
+                      )}
+                      Sair deste aparelho
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sessionBusy !== null}
+                      onClick={() => handleLogout("global")}
+                      className="h-10 px-4 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-amber-300 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
+                    >
+                      {sessionBusy === "global" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <LogOut className="w-3.5 h-3.5" />
+                      )}
+                      Encerrar todas
+                    </button>
+                  </div>
+                </div>
+
+                {/* Modo Pânico */}
+                {overview.settings.account_locked ? (
+                  <form onSubmit={handlePanicUnlock} className="py-5 flex flex-col gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                      <div>
+                        <h4 className="text-sm font-bold text-rose-400">Modo Pânico ativo</h4>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          {overview.settings.locked_reason ||
+                            "Sua conta está bloqueada. Digite sua senha para desbloquear."}
+                        </p>
+                      </div>
+                    </div>
+                    <input
+                      type="password"
+                      value={unlockPassword}
+                      onChange={(e) => setUnlockPassword(e.target.value)}
+                      placeholder="Digite sua senha atual para desbloquear"
+                      required
+                      minLength={6}
+                      className="w-full h-11 px-4 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600"
+                    />
+                    <button
+                      type="submit"
+                      disabled={panicBusy || unlockPassword.length < 6}
+                      className="w-full h-11 rounded-full bg-[#ccff00] hover:bg-[#b8e600] text-black text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 transition-colors"
+                    >
+                      {panicBusy ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Unlock className="w-4 h-4" />
+                      )}
+                      Desbloquear conta
+                    </button>
+                  </form>
+                ) : (
+                  <div className="py-5 flex flex-col gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                      <div>
+                        <h4 className="text-sm font-bold text-white">Botão de Pânico</h4>
+                        <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+                          Trava imediatamente sua conta, revoga todos os dispositivos confiáveis e encerra todas as sessões.
+                        </p>
+                      </div>
+                    </div>
+
+                    {!confirmPanic ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmPanic(true)}
+                        className="w-full h-11 rounded-full bg-zinc-900 hover:bg-rose-950 border border-rose-500/30 text-rose-400 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                      >
+                        <AlertTriangle className="w-4 h-4" />
+                        Travar Conta Agora
+                      </button>
+                    ) : (
+                      <div className="flex flex-col gap-2.5">
+                        <p className="text-xs font-semibold text-rose-400">
+                          Tem certeza? Você precisará fazer login novamente e confirmar sua senha para desbloquear.
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmPanic(false)}
+                            disabled={panicBusy}
+                            className="flex-1 h-10 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-zinc-300 cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handlePanicLock}
+                            disabled={panicBusy}
+                            className="flex-1 h-10 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            {panicBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Lock className="w-3.5 h-3.5" />
+                            )}
+                            Confirmar Bloqueio
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ABA 2: ALERTAS */}
+            {activeTab === "alertas" && overview && (
+              <form onSubmit={handleSaveAlerts} className="flex flex-col divide-y divide-zinc-900">
+                <div className="py-5 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                      <Mail className="w-4 h-4 text-zinc-400" />
+                      Provedor de e-mail (Resend)
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        overview.emailProviderConfigured ? "text-zinc-300" : "text-amber-400"
+                      }`}
+                    >
+                      {overview.emailProviderConfigured ? "• Ativo" : "Aguardando RESEND_API_KEY"}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="alert-email" className="text-xs font-medium text-zinc-400">
+                      E-mail para notificações de segurança
+                    </label>
+                    <input
+                      id="alert-email"
+                      type="email"
+                      value={alertEmail}
+                      onChange={(e) => setAlertEmail(e.target.value)}
+                      placeholder="alertas@seudominio.com"
+                      className="w-full h-11 px-4 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-zinc-600"
+                    />
+                  </div>
+                </div>
+
+                {/* Toggles */}
+                <div className="py-5 flex flex-col gap-3">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Eventos monitorados
+                  </h4>
+
+                  <div className="divide-y divide-zinc-900">
+                    {(
+                      [
+                        {
+                          key: "login",
+                          label: "Logins e novos dispositivos",
+                          desc: "Notifica quando houver acesso ou novo dispositivo.",
+                          checked: notifyOnLogin,
+                          onChange: setNotifyOnLogin,
+                        },
+                        {
+                          key: "failed",
+                          label: "Falhas de login",
+                          desc: "Notifica tentativas inválidas de senha ou 2FA.",
+                          checked: notifyOnFailedLogin,
+                          onChange: setNotifyOnFailedLogin,
+                        },
+                        {
+                          key: "suspicious",
+                          label: "Atividades suspeitas",
+                          desc: "Bloqueios de entrada, injeções e Modo Pânico.",
+                          checked: notifyOnSuspicious,
+                          onChange: setNotifyOnSuspicious,
+                        },
+                        {
+                          key: "pluggy",
+                          label: "Eventos Open Finance (Pluggy)",
+                          desc: "Conexões, desconexões e falhas de sincronização.",
+                          checked: notifyOnPluggy,
+                          onChange: setNotifyOnPluggy,
+                        },
+                        {
+                          key: "destructive",
+                          label: "Ações destrutivas",
+                          desc: "Exclusão de contas, cartões, metas ou transações.",
+                          checked: notifyOnDestructive,
+                          onChange: setNotifyOnDestructive,
+                        },
+                        {
+                          key: "large",
+                          label: "Transações de alto valor",
+                          desc: "Alerta quando uma transação atingir o limite abaixo.",
+                          checked: notifyOnLargeTx,
+                          onChange: setNotifyOnLargeTx,
+                        },
+                      ] as const
+                    ).map((item) => (
+                      <label
+                        key={item.key}
+                        className="flex items-center justify-between gap-3 py-3 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-white">{item.label}</p>
+                          <p className="text-[11px] text-zinc-500">{item.desc}</p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={item.checked}
+                          onChange={(e) => item.onChange(e.target.checked)}
+                          className="w-4 h-4 rounded accent-[#ccff00] shrink-0 cursor-pointer"
+                        />
+                      </label>
+                    ))}
+                  </div>
+
+                  <div className="pt-3 border-t border-zinc-900 flex flex-col gap-1.5">
+                    <label
+                      htmlFor="large-tx-threshold"
+                      className="text-xs font-medium text-zinc-400"
+                    >
+                      Limite para transação de alto valor (R$)
+                    </label>
+                    <input
+                      id="large-tx-threshold"
+                      type="number"
+                      min={1}
+                      step="0.01"
+                      value={largeTxThreshold}
+                      onChange={(e) => setLargeTxThreshold(e.target.value)}
+                      className="w-full h-11 px-4 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white focus:outline-none focus:border-zinc-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="py-5 flex flex-col sm:flex-row gap-2.5">
+                  <button
+                    type="submit"
+                    disabled={savingAlerts}
+                    className="flex-1 h-11 rounded-full bg-[#ccff00] hover:bg-[#b8e600] text-black text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
+                  >
+                    {savingAlerts ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Check className="w-4 h-4" />
+                    )}
+                    Salvar preferências
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSendTestEmail}
+                    disabled={testingEmail}
+                    className="flex-1 h-11 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
+                  >
+                    {testingEmail ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5 text-zinc-400" />
+                    )}
+                    Enviar e-mail de teste
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* ABA 3: 2FA & OPEN FINANCE */}
+            {activeTab === "mfa" && overview && (
+              <div className="flex flex-col divide-y divide-zinc-900">
+                {/* 2FA */}
+                <div className="py-5 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-zinc-400" />
+                      <h4 className="text-sm font-bold text-white">
+                        Autenticação em 2 Etapas (2FA)
+                      </h4>
+                    </div>
+                    <span className="text-[11px] font-semibold text-zinc-400">
+                      {verifiedFactors.length > 0 ? "• Ativo" : "Desativado"}
+                    </span>
+                  </div>
+
+                  {verifiedFactors.length > 0 ? (
+                    <div className="divide-y divide-zinc-900">
+                      {verifiedFactors.map((factor) => (
+                        <div key={factor.id} className="py-3 flex flex-col gap-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <p className="text-xs font-semibold text-white">
+                                {factor.friendlyName || "Cofrinho Authenticator"}
+                              </p>
+                              <p className="text-[11px] text-zinc-500">
+                                TOTP verificado e protegendo novos logins
+                              </p>
+                            </div>
+                            {confirmDisableFactorId !== factor.id && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDisableFactorId(factor.id)}
+                                className="px-3.5 py-1.5 rounded-full bg-zinc-900 hover:bg-rose-950 border border-white/10 text-rose-400 text-[11px] font-semibold cursor-pointer transition-colors"
+                              >
+                                Desativar
+                              </button>
+                            )}
+                          </div>
+
+                          {confirmDisableFactorId === factor.id && (
+                            <div className="pt-2 flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-rose-400">
+                                Confirmar remoção do 2FA?
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDisableFactorId(null)}
+                                  className="px-3 py-1 rounded-full bg-zinc-900 border border-white/10 text-[11px] text-zinc-300 cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={disablingMfa}
+                                  onClick={() => handleDisableMfa(factor.id)}
+                                  className="px-3 py-1 rounded-full bg-rose-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                >
+                                  {disablingMfa ? "Removendo..." : "Confirmar"}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : enrollData ? (
+                    <form
+                      onSubmit={handleVerifyEnrollMfa}
+                      className="flex flex-col items-center gap-3 pt-1"
+                    >
+                      <p className="text-xs text-zinc-400 text-center">
+                        Escaneie o QR Code abaixo no Google Authenticator, Authy ou 1Password e digite o código de 6 dígitos.
+                      </p>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={enrollData.qrCode}
+                        alt="QR Code para autenticação em duas etapas"
+                        className="w-44 h-44 rounded-2xl bg-white p-2"
+                      />
+                      {enrollData.secret && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(enrollData.secret);
+                            setCopiedSecret(true);
+                            setTimeout(() => setCopiedSecret(false), 2000);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-zinc-900 border border-white/10 text-[11px] font-mono text-zinc-200 cursor-pointer"
+                        >
+                          {copiedSecret ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          {copiedSecret ? "Chave copiada" : enrollData.secret}
+                        </button>
+                      )}
+
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={mfaCode}
+                        onChange={(e) =>
+                          setMfaCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                        }
+                        placeholder="000000"
+                        className="w-48 h-12 px-4 rounded-xl bg-zinc-950 border border-zinc-800 text-center text-lg font-mono font-bold tracking-[0.3em] text-white focus:outline-none focus:border-zinc-600"
+                      />
+
+                      <div className="flex items-center gap-2 w-full">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEnrollData(null);
+                            setMfaCode("");
+                          }}
+                          className="flex-1 h-10 rounded-full bg-zinc-900 border border-white/10 text-xs font-semibold text-zinc-300 cursor-pointer"
                         >
                           Cancelar
                         </button>
                         <button
-                          type="button"
-                          onClick={handlePanicLock}
-                          disabled={panicBusy}
-                          className="flex-1 h-10 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          type="submit"
+                          disabled={verifyingMfa || mfaCode.length !== 6}
+                          className="flex-1 h-10 rounded-full bg-[#ccff00] hover:bg-[#b8e600] text-black text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
                         >
-                          {panicBusy ? (
+                          {verifyingMfa ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
-                            <Lock className="w-3.5 h-3.5" />
+                            <Check className="w-3.5 h-3.5" />
                           )}
-                          Confirmar Bloqueio
+                          Confirmar 2FA
                         </button>
                       </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ABA 2: ALERTAS */}
-          {activeTab === "alertas" && overview && (
-            <form onSubmit={handleSaveAlerts} className="flex flex-col gap-4">
-              <div className="liquid-glass-card rounded-[24px] p-4 flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <Mail className="w-4 h-4 text-[#ccff00]" />
-                    Provedor de e-mail (Resend)
-                  </span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                      overview.emailProviderConfigured
-                        ? "bg-[#ccff00]/15 text-[#ccff00] border-[#ccff00]/35"
-                        : "bg-amber-500/15 text-amber-300 border-amber-500/35"
-                    }`}
-                  >
-                    {overview.emailProviderConfigured
-                      ? "Ativo"
-                      : "Aguardando RESEND_API_KEY"}
-                  </span>
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <label
-                    htmlFor="alert-email"
-                    className="text-xs font-semibold text-zinc-300"
-                  >
-                    E-mail para notificações de segurança
-                  </label>
-                  <input
-                    id="alert-email"
-                    type="email"
-                    value={alertEmail}
-                    onChange={(e) => setAlertEmail(e.target.value)}
-                    placeholder="alertas@seudominio.com"
-                    className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-xs text-white placeholder:text-zinc-500"
-                  />
-                </div>
-              </div>
-
-              {/* Toggles */}
-              <div className="liquid-glass-card rounded-[24px] p-4 flex flex-col gap-3">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-                  Eventos monitorados
-                </h4>
-
-                {(
-                  [
-                    {
-                      key: "login",
-                      label: "Logins e novos dispositivos",
-                      desc: "Notifica quando houver acesso ou novo dispositivo.",
-                      checked: notifyOnLogin,
-                      onChange: setNotifyOnLogin,
-                    },
-                    {
-                      key: "failed",
-                      label: "Falhas de login",
-                      desc: "Notifica tentativas inválidas de senha ou 2FA.",
-                      checked: notifyOnFailedLogin,
-                      onChange: setNotifyOnFailedLogin,
-                    },
-                    {
-                      key: "suspicious",
-                      label: "Atividades suspeitas",
-                      desc: "Bloqueios de entrada, injeções e Modo Pânico.",
-                      checked: notifyOnSuspicious,
-                      onChange: setNotifyOnSuspicious,
-                    },
-                    {
-                      key: "pluggy",
-                      label: "Eventos Open Finance (Pluggy)",
-                      desc: "Conexões, desconexões e falhas de sincronização.",
-                      checked: notifyOnPluggy,
-                      onChange: setNotifyOnPluggy,
-                    },
-                    {
-                      key: "destructive",
-                      label: "Ações destrutivas",
-                      desc: "Exclusão de contas, cartões, metas ou transações.",
-                      checked: notifyOnDestructive,
-                      onChange: setNotifyOnDestructive,
-                    },
-                    {
-                      key: "large",
-                      label: "Transações de alto valor",
-                      desc: "Alerta quando uma transação atingir o limite abaixo.",
-                      checked: notifyOnLargeTx,
-                      onChange: setNotifyOnLargeTx,
-                    },
-                  ] as const
-                ).map((item) => (
-                  <label
-                    key={item.key}
-                    className="flex items-center justify-between gap-3 py-1.5 cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-white">
-                        {item.label}
+                    </form>
+                  ) : (
+                    <div className="flex flex-col gap-3">
+                      <p className="text-xs text-zinc-500">
+                        Adicione uma camada extra de proteção exigindo um código temporário TOTP no login.
                       </p>
-                      <p className="text-[11px] text-zinc-400">{item.desc}</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={item.checked}
-                      onChange={(e) => item.onChange(e.target.checked)}
-                      className="w-5 h-5 rounded accent-[#ccff00] shrink-0 cursor-pointer"
-                    />
-                  </label>
-                ))}
-
-                <div className="pt-2 border-t border-white/10 flex flex-col gap-1.5">
-                  <label
-                    htmlFor="large-tx-threshold"
-                    className="text-xs font-semibold text-zinc-300"
-                  >
-                    Limite para transação de alto valor (R$)
-                  </label>
-                  <input
-                    id="large-tx-threshold"
-                    type="number"
-                    min={1}
-                    step="0.01"
-                    value={largeTxThreshold}
-                    onChange={(e) => setLargeTxThreshold(e.target.value)}
-                    className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-xs text-white"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-2">
-                <button
-                  type="submit"
-                  disabled={savingAlerts}
-                  className="flex-1 h-11 rounded-full liquid-glass-btn-accent text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  {savingAlerts ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Check className="w-4 h-4" />
-                  )}
-                  Salvar preferências
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSendTestEmail}
-                  disabled={testingEmail}
-                  className="flex-1 h-11 rounded-full liquid-glass-btn text-xs font-bold text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  {testingEmail ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Send className="w-3.5 h-3.5 text-[#ccff00]" />
-                  )}
-                  Enviar e-mail de teste
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* ABA 3: 2FA & OPEN FINANCE */}
-          {activeTab === "mfa" && overview && (
-            <div className="flex flex-col gap-4">
-              {/* 2FA */}
-              <div className="liquid-glass-card rounded-[24px] p-4 flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <KeyRound className="w-4 h-4 text-[#ccff00]" />
-                    <h4 className="text-sm font-bold text-white">
-                      Autenticação em 2 Etapas (2FA)
-                    </h4>
-                  </div>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                      verifiedFactors.length > 0
-                        ? "bg-[#ccff00]/15 text-[#ccff00] border-[#ccff00]/35"
-                        : "bg-zinc-800 text-zinc-300 border-white/10"
-                    }`}
-                  >
-                    {verifiedFactors.length > 0 ? "Ativo" : "Desativado"}
-                  </span>
-                </div>
-
-                {verifiedFactors.length > 0 ? (
-                  <div className="flex flex-col gap-2.5">
-                    {verifiedFactors.map((factor) => (
-                      <div
-                        key={factor.id}
-                        className="rounded-2xl liquid-glass-surface-subtle p-3 flex flex-col gap-2"
+                      <button
+                        type="button"
+                        onClick={handleEnrollMfa}
+                        disabled={enrollingMfa}
+                        className="w-full h-11 rounded-full bg-[#ccff00] hover:bg-[#b8e600] text-black text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <p className="text-xs font-bold text-white">
-                              {factor.friendlyName || "Cofrinho Authenticator"}
-                            </p>
-                            <p className="text-[11px] text-emerald-300">
-                              TOTP verificado e protegendo novos logins
+                        {enrollingMfa ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <ShieldCheck className="w-4 h-4" />
+                        )}
+                        Ativar 2FA agora
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Open Finance Connections */}
+                <div className="py-5 flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                      <Building2 className="w-4 h-4 text-zinc-400" />
+                      Conexões Open Finance
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => void loadConnections()}
+                      className="w-8 h-8 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer"
+                      aria-label="Atualizar conexões"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${connectionsLoading ? "animate-spin" : ""}`}
+                      />
+                    </button>
+                  </div>
+
+                  {connections.length === 0 ? (
+                    <p className="text-xs text-zinc-500">
+                      Nenhuma instituição financeira conectada no momento.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-zinc-900">
+                      {connections.map((conn) => (
+                        <div key={conn.id} className="py-3 flex flex-col gap-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-white truncate">
+                                {conn.institution_name || "Instituição conectada"}
+                              </p>
+                              <p className="text-[11px] text-zinc-500">
+                                Status: {conn.status || "ativa"} • Sync:{" "}
+                                {formatDateTimePtBr(conn.last_sync_at)}
+                              </p>
+                            </div>
+                            {confirmDisconnectId !== conn.id && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDisconnectId(conn.id)}
+                                className="px-3 py-1.5 rounded-full bg-zinc-900 hover:bg-rose-950 border border-white/10 text-rose-400 text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Desconectar
+                              </button>
+                            )}
+                          </div>
+
+                          {confirmDisconnectId === conn.id && (
+                            <div className="pt-2 flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-rose-400">
+                                Revogar acesso desta instituição?
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDisconnectId(null)}
+                                  className="px-3 py-1 rounded-full bg-zinc-900 border border-white/10 text-[11px] text-zinc-300 cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={disconnectingId === conn.id}
+                                  onClick={() => handleDisconnectBank(conn.id)}
+                                  className="px-3 py-1 rounded-full bg-rose-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                >
+                                  {disconnectingId === conn.id ? "Removendo..." : "Confirmar"}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Dispositivos Confiáveis */}
+                <div className="py-5 flex flex-col gap-3">
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Laptop className="w-4 h-4 text-zinc-400" />
+                    Dispositivos confiáveis
+                  </h4>
+
+                  {overview.trustedDevices.length === 0 ? (
+                    <p className="text-xs text-zinc-500">
+                      Nenhum dispositivo registrado até o momento.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-zinc-900">
+                      {overview.trustedDevices.map((dev) => (
+                        <div
+                          key={dev.id}
+                          className="py-3 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <p className="text-xs font-semibold text-white truncate">
+                                {dev.device_label || "Dispositivo"}
+                              </p>
+                              <span
+                                className={`text-[10px] font-semibold ${
+                                  dev.is_revoked ? "text-rose-400" : "text-zinc-400"
+                                }`}
+                              >
+                                • {dev.is_revoked ? "Revogado" : "Confiável"}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-zinc-500 mt-0.5">
+                              IP {dev.ip_masked || "—"} • Visto em{" "}
+                              {formatDateTimePtBr(dev.last_seen_at)}
                             </p>
                           </div>
-                          {confirmDisableFactorId !== factor.id && (
+                          {!dev.is_revoked && (
                             <button
                               type="button"
-                              onClick={() => setConfirmDisableFactorId(factor.id)}
-                              className="px-3 py-1.5 rounded-full liquid-glass-btn-danger text-[11px] font-bold cursor-pointer"
+                              disabled={revokingDeviceId === dev.id}
+                              onClick={() => handleRevokeDevice(dev.id)}
+                              className="px-3 py-1.5 rounded-full bg-zinc-900 hover:bg-rose-950 border border-white/10 text-[11px] font-semibold text-rose-400 cursor-pointer shrink-0 disabled:opacity-50 transition-colors"
                             >
-                              Desativar
+                              {revokingDeviceId === dev.id ? "..." : "Revogar"}
                             </button>
                           )}
                         </div>
-
-                        {confirmDisableFactorId === factor.id && (
-                          <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
-                            <span className="text-[11px] text-rose-200">
-                              Confirmar remoção do 2FA?
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDisableFactorId(null)}
-                                className="px-3 py-1 rounded-full liquid-glass-btn text-[11px] cursor-pointer"
-                              >
-                                Cancelar
-                              </button>
-                              <button
-                                type="button"
-                                disabled={disablingMfa}
-                                onClick={() => handleDisableMfa(factor.id)}
-                                className="px-3 py-1 rounded-full bg-rose-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
-                              >
-                                {disablingMfa ? "Removendo..." : "Confirmar"}
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ) : enrollData ? (
-                  <form
-                    onSubmit={handleVerifyEnrollMfa}
-                    className="flex flex-col items-center gap-3 pt-1"
-                  >
-                    <p className="text-xs text-zinc-300 text-center">
-                      Escaneie o QR Code abaixo no Google Authenticator, Authy
-                      ou 1Password e digite o código de 6 dígitos.
-                    </p>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={enrollData.qrCode}
-                      alt="QR Code para autenticação em duas etapas"
-                      className="w-44 h-44 rounded-2xl bg-white p-2 shadow-lg"
-                    />
-                    {enrollData.secret && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(enrollData.secret);
-                          setCopiedSecret(true);
-                          setTimeout(() => setCopiedSecret(false), 2000);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-pill text-[11px] font-mono text-zinc-200 cursor-pointer"
-                      >
-                        {copiedSecret ? (
-                          <Check className="w-3.5 h-3.5 text-[#ccff00]" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                        {copiedSecret ? "Chave copiada" : enrollData.secret}
-                      </button>
-                    )}
-
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={mfaCode}
-                      onChange={(e) =>
-                        setMfaCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                      }
-                      placeholder="000000"
-                      className="w-48 h-12 px-4 rounded-2xl liquid-glass-input text-center text-lg font-mono font-bold tracking-[0.3em] text-white"
-                    />
-
-                    <div className="flex items-center gap-2 w-full">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEnrollData(null);
-                          setMfaCode("");
-                        }}
-                        className="flex-1 h-10 rounded-full liquid-glass-btn text-xs font-semibold text-zinc-300 cursor-pointer"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={verifyingMfa || mfaCode.length !== 6}
-                        className="flex-1 h-10 rounded-full liquid-glass-btn-accent text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        {verifyingMfa ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Check className="w-3.5 h-3.5" />
-                        )}
-                        Confirmar 2FA
-                      </button>
+                      ))}
                     </div>
-                  </form>
-                ) : (
-                  <div className="flex flex-col gap-3">
-                    <p className="text-xs text-zinc-400">
-                      Adicione uma camada extra de proteção exigindo um código
-                      temporário TOTP no login.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleEnrollMfa}
-                      disabled={enrollingMfa}
-                      className="w-full h-11 rounded-full liquid-glass-btn-accent text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                    >
-                      {enrollingMfa ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <ShieldCheck className="w-4 h-4" />
-                      )}
-                      Ativar 2FA agora
-                    </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
+            )}
 
-              {/* Open Finance Connections */}
-              <div className="liquid-glass-card rounded-[24px] p-4 flex flex-col gap-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                    <Building2 className="w-4 h-4 text-[#ccff00]" />
-                    Conexões Open Finance
-                  </h4>
+            {/* ABA 4: AUDITORIA */}
+            {activeTab === "auditoria" && overview && (
+              <div className="flex flex-col">
+                <div className="py-4 border-b border-zinc-900 flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-400">
+                    Últimos {overview.auditLogs.length} eventos registrados
+                  </span>
                   <button
                     type="button"
-                    onClick={() => void loadConnections()}
-                    className="p-1.5 rounded-full liquid-glass-btn text-zinc-300 hover:text-white cursor-pointer"
-                    aria-label="Atualizar conexões"
+                    onClick={() => void loadOverview()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-white cursor-pointer transition-colors"
                   >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${
-                        connectionsLoading ? "animate-spin" : ""
-                      }`}
-                    />
+                    <RefreshCw className="w-3 h-3" />
+                    Atualizar
                   </button>
                 </div>
 
-                {connections.length === 0 ? (
-                  <p className="text-xs text-zinc-400">
-                    Nenhuma instituição financeira conectada no momento.
-                  </p>
+                {overview.auditLogs.length === 0 ? (
+                  <div className="py-12 text-center text-xs text-zinc-500">
+                    Nenhum evento de auditoria registrado ainda.
+                  </div>
                 ) : (
-                  <div className="flex flex-col gap-2">
-                    {connections.map((conn) => (
-                      <div
-                        key={conn.id}
-                        className="rounded-2xl liquid-glass-surface-subtle p-3 flex flex-col gap-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-white truncate">
-                              {conn.institution_name || "Instituição conectada"}
-                            </p>
-                            <p className="text-[11px] text-zinc-400">
-                              Status: {conn.status || "ativa"} • Sync:{" "}
-                              {formatDateTimePtBr(conn.last_sync_at)}
-                            </p>
-                          </div>
-                          {confirmDisconnectId !== conn.id && (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDisconnectId(conn.id)}
-                              className="px-3 py-1.5 rounded-full liquid-glass-btn-danger text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                              Desconectar
-                            </button>
-                          )}
-                        </div>
+                  <ul className="divide-y divide-zinc-900">
+                    {overview.auditLogs.map((log) => {
+                      const sevMeta =
+                        log.severity === "critical"
+                          ? { label: "Crítico", dot: "bg-rose-500", text: "text-rose-400" }
+                          : log.severity === "warning"
+                          ? { label: "Aviso", dot: "bg-amber-400", text: "text-amber-400" }
+                          : { label: "Info", dot: "bg-zinc-600", text: "text-zinc-500" };
 
-                        {confirmDisconnectId === conn.id && (
-                          <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
-                            <span className="text-[11px] text-rose-200">
-                              Revogar acesso desta instituição?
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDisconnectId(null)}
-                                className="px-3 py-1 rounded-full liquid-glass-btn text-[11px] cursor-pointer"
+                      return (
+                        <li key={log.id} className="py-3.5 flex flex-col gap-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${sevMeta.dot}`} />
+                              <span
+                                className={`text-[10px] font-semibold uppercase tracking-wider shrink-0 ${sevMeta.text}`}
                               >
-                                Cancelar
-                              </button>
-                              <button
-                                type="button"
-                                disabled={disconnectingId === conn.id}
-                                onClick={() => handleDisconnectBank(conn.id)}
-                                className="px-3 py-1 rounded-full bg-rose-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
-                              >
-                                {disconnectingId === conn.id
-                                  ? "Removendo..."
-                                  : "Confirmar"}
-                              </button>
+                                {sevMeta.label}
+                              </span>
+                              <span className="text-xs font-semibold text-white truncate">
+                                {EVENT_LABELS[log.event_type] || log.event_type}
+                              </span>
                             </div>
+                            {log.email_sent && (
+                              <span title="Alerta enviado por e-mail" className="text-zinc-400 shrink-0">
+                                <MailCheck className="w-3.5 h-3.5" />
+                              </span>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-zinc-500 pl-3.5">
+                            <span>{formatDateTimePtBr(log.created_at)}</span>
+                            <span>IP {log.ip_masked || "—"}</span>
+                            <span>{summarizeUserAgent(log.user_agent)}</span>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
               </div>
-
-              {/* Dispositivos Confiáveis */}
-              <div className="liquid-glass-card rounded-[24px] p-4 flex flex-col gap-3">
-                <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Laptop className="w-4 h-4 text-[#ccff00]" />
-                  Dispositivos confiáveis
-                </h4>
-
-                {overview.trustedDevices.length === 0 ? (
-                  <p className="text-xs text-zinc-400">
-                    Nenhum dispositivo registrado até o momento.
-                  </p>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    {overview.trustedDevices.map((dev) => (
-                      <div
-                        key={dev.id}
-                        className="rounded-2xl liquid-glass-surface-subtle p-3 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <p className="text-xs font-bold text-white truncate">
-                              {dev.device_label || "Dispositivo"}
-                            </p>
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                dev.is_revoked
-                                  ? "bg-rose-500/20 text-rose-300"
-                                  : "bg-emerald-500/20 text-emerald-300"
-                              }`}
-                            >
-                              {dev.is_revoked ? "Revogado" : "Confiável"}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-zinc-400 mt-0.5">
-                            IP {dev.ip_masked || "—"} • Visto em{" "}
-                            {formatDateTimePtBr(dev.last_seen_at)}
-                          </p>
-                        </div>
-                        {!dev.is_revoked && (
-                          <button
-                            type="button"
-                            disabled={revokingDeviceId === dev.id}
-                            onClick={() => handleRevokeDevice(dev.id)}
-                            className="px-3 py-1.5 rounded-full liquid-glass-btn text-[11px] font-semibold text-rose-200 cursor-pointer shrink-0 disabled:opacity-50"
-                          >
-                            {revokingDeviceId === dev.id ? "..." : "Revogar"}
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ABA 4: AUDITORIA */}
-          {activeTab === "auditoria" && overview && (
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-400">
-                  Últimos {overview.auditLogs.length} eventos registrados
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void loadOverview()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-btn text-[11px] font-semibold text-white cursor-pointer"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  Atualizar
-                </button>
-              </div>
-
-              {overview.auditLogs.length === 0 ? (
-                <div className="liquid-glass-card rounded-[24px] p-6 text-center text-xs text-zinc-400">
-                  Nenhum evento de auditoria registrado ainda.
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  {overview.auditLogs.map((log) => {
-                    const badgeConfig =
-                      log.severity === "critical"
-                        ? {
-                            label: "CRÍTICO",
-                            cls: "bg-rose-500/20 text-rose-300 border-rose-500/40",
-                          }
-                        : log.severity === "warning"
-                        ? {
-                            label: "AVISO",
-                            cls: "bg-amber-500/20 text-amber-300 border-amber-500/40",
-                          }
-                        : {
-                            label: "INFO",
-                            cls: "bg-[#ccff00]/15 text-[#ccff00] border-[#ccff00]/35",
-                          };
-
-                    return (
-                      <div
-                        key={log.id}
-                        className="liquid-glass-card rounded-[20px] p-3.5 flex flex-col gap-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[9px] font-extrabold border shrink-0 ${badgeConfig.cls}`}
-                            >
-                              {badgeConfig.label}
-                            </span>
-                            <span className="text-xs font-bold text-white truncate">
-                              {EVENT_LABELS[log.event_type] || log.event_type}
-                            </span>
-                          </div>
-                          {log.email_sent && (
-                            <span
-                              title="Alerta enviado por e-mail"
-                              className="text-[#ccff00] shrink-0"
-                            >
-                              <MailCheck className="w-3.5 h-3.5" />
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-zinc-400">
-                          <span>{formatDateTimePtBr(log.created_at)}</span>
-                          <span>IP {log.ip_masked || "—"}</span>
-                          <span>{summarizeUserAgent(log.user_agent)}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-        </>
-      )}
-    </div>
+            )}
+          </>
+        )}
+      </div>
+    </OverlayScreenShell>
   );
 }

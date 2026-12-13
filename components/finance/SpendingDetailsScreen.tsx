@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
+import { DesktopChartTooltip } from "@/components/finance/desktop/DesktopChartCard";
 import {
   Bike,
   Briefcase,
@@ -524,45 +526,6 @@ export function SpendingDetailsScreen({
 
   const bubbles = useMemo(() => computeBubblePlacements(categoryItems), [categoryItems]);
 
-  // Cálculos do Donut SVG (Grupos)
-  const donutSegments = useMemo(() => {
-    const radius = 84;
-    const circumference = 2 * Math.PI * radius;
-    if (groupItems.length === 0 || totalSpent <= 0) return [];
-
-    if (groupItems.length === 1) {
-      // Anel quase completo com pequena abertura no topo (como na referência)
-      const arcLen = circumference * 0.96;
-      return [
-        {
-          id: groupItems[0].id,
-          color: groupItems[0].color,
-          dashArray: `${arcLen.toFixed(2)} ${(circumference - arcLen).toFixed(2)}`,
-          dashOffset: 0,
-          rotation: -82,
-        },
-      ];
-    }
-
-    const gap = 14;
-    const usableCirc = Math.max(10, circumference - gap * groupItems.length);
-    let offset = 0;
-
-    return groupItems.map((g) => {
-      const share = g.amount / totalSpent;
-      const arcLen = Math.max(8, share * usableCirc);
-      const seg = {
-        id: g.id,
-        color: g.color,
-        dashArray: `${arcLen.toFixed(2)} ${(circumference - arcLen).toFixed(2)}`,
-        dashOffset: -offset,
-        rotation: -85,
-      };
-      offset += arcLen + gap;
-      return seg;
-    });
-  }, [groupItems, totalSpent]);
-
   const monthLabel = `${MONTH_NAMES[selectedMonthIdx]} ${selectedYear}`;
 
   const detailData = useMemo(() => {
@@ -796,37 +759,34 @@ export function SpendingDetailsScreen({
                 </div>
               </>
             ) : (
-              /* Aba Grupos: Gráfico Donut com Pontas Arredondadas */
-              <div className="relative w-full py-3 flex items-center justify-center">
+              /* Aba Grupos: Gráfico Donut Interativo Recharts */
+              <div className="relative w-full py-2 flex items-center justify-center">
                 <div className="relative w-[240px] h-[240px] flex items-center justify-center">
-                  <svg className="w-full h-full" viewBox="0 0 220 220">
-                    <circle
-                      cx="110"
-                      cy="110"
-                      r="84"
-                      fill="none"
-                      stroke="rgba(255,255,255,0.08)"
-                      strokeWidth="20"
-                    />
-                    {donutSegments.map((seg) => (
-                      <circle
-                        key={seg.id}
-                        cx="110"
-                        cy="110"
-                        r="84"
-                        fill="none"
-                        stroke={seg.color}
-                        strokeWidth="20"
-                        strokeDasharray={seg.dashArray}
-                        strokeDashoffset={seg.dashOffset}
-                        strokeLinecap="round"
-                        transform={`rotate(${seg.rotation} 110 110)`}
-                        className="transition-all duration-500"
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={groupItems}
+                        dataKey="amount"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={74}
+                        outerRadius={98}
+                        paddingAngle={3}
+                        stroke="rgba(0,0,0,0.45)"
+                        strokeWidth={2}
+                      >
+                        {groupItems.map((g) => (
+                          <Cell key={g.id} fill={g.color} />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        content={<DesktopChartTooltip isPrivacyHidden={isPrivacyHidden} />}
                       />
-                    ))}
-                  </svg>
+                    </PieChart>
+                  </ResponsiveContainer>
 
-                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6">
+                  <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center text-center px-6">
                     <span
                       className={`text-2xl sm:text-[26px] font-extrabold tracking-tight text-white ${
                         isPrivacyHidden ? "balance-blur" : ""

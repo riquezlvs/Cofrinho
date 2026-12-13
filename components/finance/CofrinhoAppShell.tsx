@@ -8,7 +8,8 @@ import { FluxoDeCaixaClient } from "@/components/finance/FluxoDeCaixaClient";
 import { FloatingCofrinhoDock } from "@/components/finance/FloatingCofrinhoDock";
 import { AiChatDrawer } from "@/components/finance/AiChatDrawer";
 import { SettingsSecurityScreen } from "@/components/finance/SettingsSecurityScreen";
-import { BottomSheetModal } from "@/components/ui/BottomSheetModal";
+import { DesktopAppShell } from "@/components/finance/desktop/DesktopAppShell";
+import { useIsDesktop } from "@/hooks/useIsDesktop";
 import { DashboardData, ExtratoData } from "@/types/finance";
 
 export interface CofrinhoAppShellProps {
@@ -23,6 +24,7 @@ export function CofrinhoAppShell({
   initialExtratoData,
 }: CofrinhoAppShellProps) {
   const router = useRouter();
+  const isDesktop = useIsDesktop();
   const hasAutoSyncedRef = useRef(false);
   const [currentTab, setCurrentTab] = useState<"home" | "extrato" | "fluxo">(initialTab);
   const [isPrivacyHidden, setIsPrivacyHidden] = useState(false);
@@ -155,6 +157,26 @@ export function CofrinhoAppShell({
       document.documentElement.style.overflow = "";
     };
   }, []);
+
+  if (isDesktop) {
+    return (
+      <DesktopAppShell
+        initialTab={initialTab}
+        initialDashboardData={initialDashboardData}
+        initialExtratoData={initialExtratoData}
+        isPrivacyHidden={isPrivacyHidden}
+        onTogglePrivacy={() => setIsPrivacyHidden((prev) => !prev)}
+        isAiChatOpen={isAiChatOpen}
+        onSetAiChatOpen={setIsAiChatOpen}
+        initialChatPrompt={initialChatPrompt}
+        onClearChatPrompt={() => setInitialChatPrompt(undefined)}
+        isSettingsOpen={isSettingsOpen}
+        onSetSettingsOpen={setIsSettingsOpen}
+        customAvatarUrl={customAvatarUrl}
+        onAvatarUpdated={(nextUrl) => setCustomAvatarUrl(nextUrl)}
+      />
+    );
+  }
 
   return (
     <main
@@ -308,17 +330,12 @@ export function CofrinhoAppShell({
         }}
       />
 
-      {/* Modal de Configurações e Segurança */}
-      <BottomSheetModal
+      {/* Tela Completa de Configurações e Segurança (Celular e Desktop) */}
+      <SettingsSecurityScreen
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
-        ariaLabel="Configurações e Segurança"
-      >
-        <SettingsSecurityScreen
-          onClose={() => setIsSettingsOpen(false)}
-          onAvatarUpdated={(nextUrl) => setCustomAvatarUrl(nextUrl)}
-        />
-      </BottomSheetModal>
+        onAvatarUpdated={(nextUrl) => setCustomAvatarUrl(nextUrl)}
+      />
     </main>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Bell,
   BellRing,
@@ -11,8 +11,10 @@ import {
   Repeat,
   Sparkles,
   Users,
+  X,
 } from "lucide-react";
 import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
+import { Portal } from "@/components/ui/Portal";
 import { AlertCategory, AlertSeverity, PredictiveAlert } from "@/lib/wrappedAndAlerts";
 
 export interface PredictiveAlertsCenterProps {
@@ -22,6 +24,7 @@ export interface PredictiveAlertsCenterProps {
   isPrivacyHidden: boolean;
   onTogglePrivacy?: () => void;
   onOpenWrapped?: () => void;
+  variant?: "overlay" | "popover";
 }
 
 type AlertFilter = "all" | "high" | "medium";
@@ -91,7 +94,29 @@ export function PredictiveAlertsCenter({
   isPrivacyHidden,
   onTogglePrivacy,
   onOpenWrapped,
+  variant = "overlay",
 }: PredictiveAlertsCenterProps) {
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen || variant !== "popover") return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    const handleMouseDown = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        const targetEl = e.target as HTMLElement | null;
+        if (targetEl?.closest('[data-alerts-trigger="true"]')) return;
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handleMouseDown);
+    };
+  }, [isOpen, variant, onClose]);
   const isClient = useSyncExternalStore(
     emptySubscribe,
     () => true,
@@ -182,28 +207,21 @@ export function PredictiveAlertsCenter({
     onOpenWrapped?.();
   };
 
-  return (
-    <OverlayScreenShell
-      isOpen={isOpen}
-      onClose={onClose}
-      ariaLabel="Notificações"
-      ambientVariant="none"
-      isPrivacyHidden={isPrivacyHidden}
-      onTogglePrivacy={onTogglePrivacy}
-      centerSlot={
-        <span className="text-sm font-semibold text-white tracking-tight">
-          Notificações
-        </span>
-      }
+  const alertsBody = (
+    <div
+      className={`flex-1 overflow-y-auto ${
+        variant === "popover" ? "px-4 pb-5" : "no-scrollbar bg-black px-5 pb-10"
+      }`}
     >
-      <div className="flex-1 overflow-y-auto no-scrollbar bg-black px-5 pb-10">
-        {/* Cabeçalho editorial */}
+      {/* Cabeçalho editorial (apenas no overlay fullscreen mobile) */}
+      {variant !== "popover" && (
         <div className="pt-2 pb-5 border-b border-zinc-900">
           <h1 className="text-2xl font-bold tracking-tight text-white">Notificações</h1>
           <p className="text-xs text-zinc-500 mt-1">
             Alertas de faturas, ritmo de gastos, assinaturas e vencimentos.
           </p>
         </div>
+      )}
 
         {/* Notificações no navegador (sem fundo/card) */}
         <div className="py-4 border-b border-zinc-900 flex flex-col gap-3">
@@ -397,6 +415,58 @@ export function PredictiveAlertsCenter({
           </ul>
         )}
       </div>
+  );
+
+  if (variant === "popover") {
+    if (!isOpen) return null;
+    return (
+      <Portal>
+        <div
+          ref={popoverRef}
+          role="dialog"
+          aria-label="Notificações"
+          className="fixed top-[68px] right-5 lg:right-7 z-[120] w-[400px] max-w-[calc(100vw-2rem)] max-h-[76vh] rounded-2xl bg-[#0e0e15]/95 backdrop-blur-2xl border border-white/[0.14] shadow-[0_24px_64px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150"
+        >
+          <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0 bg-white/[0.02]">
+            <div className="flex items-center gap-2">
+              <Bell className="w-4 h-4 text-[#ccff00]" />
+              <span className="text-sm font-bold text-white">Notificações</span>
+              {alerts.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#ccff00]/15 text-[#ccff00] text-[10px] font-bold tabular-nums">
+                  {alerts.length}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar notificações"
+              className="w-7 h-7 rounded-lg hover:bg-white/10 flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {alertsBody}
+        </div>
+      </Portal>
+    );
+  }
+
+  return (
+    <OverlayScreenShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="Notificações"
+      ambientVariant="none"
+      isPrivacyHidden={isPrivacyHidden}
+      onTogglePrivacy={onTogglePrivacy}
+      centerSlot={
+        <span className="text-sm font-semibold text-white tracking-tight">
+          Notificações
+        </span>
+      }
+    >
+      {alertsBody}
     </OverlayScreenShell>
   );
 }

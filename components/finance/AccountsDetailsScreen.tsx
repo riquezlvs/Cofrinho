@@ -21,6 +21,7 @@ interface AccountsDetailsScreenProps {
   onSelectTransaction?: (txId: string) => void;
   onAccountAdded?: (newAccount: AccountSummary) => void;
   onAccountDeleted?: (accountId: string) => void;
+  inline?: boolean;
 }
 
 const ACCOUNT_TYPES: {
@@ -46,6 +47,7 @@ export function AccountsDetailsScreen({
   onSelectTransaction,
   onAccountAdded,
   onAccountDeleted,
+  inline = false,
 }: AccountsDetailsScreenProps) {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [name, setName] = useState("");
@@ -101,6 +103,7 @@ export function AccountsDetailsScreen({
     <OverlayScreenShell
       isOpen={isOpen}
       onClose={onClose}
+      inline={inline}
       ariaLabel="Detalhes de saldos em contas"
       isPrivacyHidden={isPrivacyHidden}
       onTogglePrivacy={onTogglePrivacy}

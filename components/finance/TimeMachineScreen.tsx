@@ -29,6 +29,7 @@ import {
   SimulatorWhatIfTab,
 } from "@/components/finance/simulator/SimulatorWhatIfTab";
 import { SimulatorBestCardTab } from "@/components/finance/simulator/SimulatorBestCardTab";
+import { DesktopTimeMachineView } from "@/components/finance/desktop/DesktopTimeMachineView";
 
 export interface TimeMachineScreenProps {
   isOpen: boolean;
@@ -44,6 +45,7 @@ export interface TimeMachineScreenProps {
   monthlyIncome?: number;
   isPrivacyHidden: boolean;
   onTogglePrivacy: () => void;
+  inline?: boolean;
 }
 
 type TimeMachineTab = "projection" | "incomes" | "what_if" | "best_card";
@@ -138,6 +140,7 @@ export function TimeMachineScreen({
   monthlyIncome,
   isPrivacyHidden,
   onTogglePrivacy,
+  inline = false,
 }: TimeMachineScreenProps) {
   const [activeTab, setActiveTab] = useState<TimeMachineTab>("projection");
   const [selectedMonthIndex, setSelectedMonthIndex] = useState<number>(0);
@@ -239,10 +242,57 @@ export function TimeMachineScreen({
     setManagedScenarios((prev) => prev.filter((item) => item.id !== id));
   };
 
+  if (inline) {
+    return (
+      <DesktopTimeMachineView
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        projection={projection}
+        baseProjectionInput={baseProjectionInput}
+        horizonMonths={prefs.horizonMonths}
+        onHorizonChange={(horizonMonths) => {
+          setPrefs((p) => ({ ...p, horizonMonths }));
+          setSelectedMonthIndex((idx) => Math.min(idx, horizonMonths - 1));
+        }}
+        variableSpendMode={prefs.variableSpendMode}
+        onVariableSpendModeChange={(variableSpendMode) =>
+          setPrefs((p) => ({ ...p, variableSpendMode }))
+        }
+        customVariableText={prefs.customVariableText}
+        onCustomVariableTextChange={(customVariableText) =>
+          setPrefs((p) => ({ ...p, customVariableText }))
+        }
+        minReserveText={prefs.minReserveText}
+        onMinReserveTextChange={(minReserveText) =>
+          setPrefs((p) => ({ ...p, minReserveText }))
+        }
+        includePersonDebts={prefs.includePersonDebts}
+        onIncludePersonDebtsChange={(includePersonDebts) =>
+          setPrefs((p) => ({ ...p, includePersonDebts }))
+        }
+        selectedMonthIndex={selectedMonthIndex}
+        onSelectMonthIndex={setSelectedMonthIndex}
+        chartMetric={chartMetric}
+        onChartMetricChange={setChartMetric}
+        cards={cards}
+        subscriptions={subscriptions}
+        expectedIncomes={expectedIncomes}
+        onExpectedIncomesChange={(next) => onExpectedIncomesChange?.(next)}
+        managedScenarios={managedScenarios}
+        onAddScenario={handleAddScenario}
+        onToggleScenario={handleToggleScenario}
+        onRemoveScenario={handleRemoveScenario}
+        onClearScenarios={() => setManagedScenarios([])}
+        isPrivacyHidden={isPrivacyHidden}
+      />
+    );
+  }
+
   return (
     <OverlayScreenShell
       isOpen={isOpen}
       onClose={onClose}
+      inline={inline}
       ariaLabel="Simulador Financeiro"
       isPrivacyHidden={isPrivacyHidden}
       onTogglePrivacy={onTogglePrivacy}

@@ -1,10 +1,21 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { ExtratoTransaction } from "@/types/finance";
 import { TransactionIcon } from "@/components/finance/TransactionIcon";
 import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { DesktopChartTooltip } from "@/components/finance/desktop/DesktopChartCard";
+import { formatCompactBRL } from "@/lib/desktopAnalytics";
 
 interface MonthlySpendingDetailsScreenProps {
   isOpen: boolean;
@@ -40,20 +51,6 @@ function formatCurrency(val: number): string {
   });
 }
 
-function buildSmoothPath(points: { x: number; y: number }[]): string {
-  if (points.length === 0) return "";
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
-
-  let d = `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`;
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[i];
-    const p1 = points[i + 1];
-    const midX = (p0.x + p1.x) / 2;
-    d += ` C ${midX.toFixed(2)} ${p0.y.toFixed(2)}, ${midX.toFixed(2)} ${p1.y.toFixed(2)}, ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`;
-  }
-  return d;
-}
-
 export function MonthlySpendingDetailsScreen({
   isOpen,
   onClose,
@@ -64,7 +61,6 @@ export function MonthlySpendingDetailsScreen({
   onOpenCategorySpending,
 }: MonthlySpendingDetailsScreenProps) {
   const [period, setPeriod] = useState<PeriodKey>("1m");
-  const [activePointIdx, setActivePointIdx] = useState<number | null>(null);
 
   const {
     periodLabel,
@@ -254,37 +250,14 @@ export function MonthlySpendingDetailsScreen({
     };
   }, [allTransactions, period, fallbackTotalSpent]);
 
-  const { coords, linePath, areaPath } = useMemo(() => {
-    const width = 340;
-    const height = 130;
-    const padX = 12;
-    const padTop = 14;
-    const padBottom = 10;
-    const usableW = width - padX * 2;
-    const usableH = height - padTop - padBottom;
-    const maxVal = Math.max(...series.map((s) => s.value), 1);
-
-    const pts = series.map((s, idx) => {
-      const x =
-        series.length <= 1
-          ? width - padX
-          : padX + (idx / (series.length - 1)) * usableW;
-      const y = height - padBottom - (s.value / maxVal) * usableH;
-      return { x, y, ...s };
-    });
-
-    const path = buildSmoothPath(pts);
-    const first = pts[0] || { x: padX, y: height - padBottom };
-    const last = pts[pts.length - 1] || { x: width - padX, y: height - padBottom };
-    const area = `${path} L ${last.x.toFixed(2)} ${height} L ${first.x.toFixed(2)} ${height} Z`;
-
-    return { coords: pts, linePath: path, areaPath: area };
-  }, [series]);
-
-  const focusedPoint =
-    activePointIdx !== null && activePointIdx < coords.length
-      ? coords[activePointIdx]
-      : null;
+  const chartData = useMemo(
+    () =>
+      series.map((s) => ({
+        label: s.label,
+        value: Number(s.value.toFixed(2)),
+      })),
+    [series]
+  );
 
   return (
     <OverlayScreenShell
@@ -309,95 +282,52 @@ export function MonthlySpendingDetailsScreen({
               </p>
             </div>
 
-            {/* Gráfico de Área/Linha Verde Neon com Tooltip (fundo transparente) */}
-            <div className="relative pt-12 pb-2">
-              {focusedPoint && (
-                <div
-                  className="absolute top-3 -translate-x-1/2 px-3 py-1.5 rounded-2xl bg-zinc-900 border border-white/10 flex flex-col items-start pointer-events-none transition-all duration-200"
-                  style={{
-                    left: `${Math.min(80, Math.max(20, (focusedPoint.x / 340) * 100))}%`,
-                  }}
+            {/* Gráfico de Área/Linha Recharts Verde Neon com Tooltip por toque */}
+            <div className="w-full h-[185px] pt-2">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart
+                  data={chartData}
+                  margin={{ top: 10, right: 8, left: -18, bottom: 0 }}
                 >
-                  <span className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
-                    {focusedPoint.label}
-                  </span>
-                  <span
-                    className={`text-xs sm:text-sm font-bold text-white whitespace-nowrap ${
-                      isPrivacyHidden ? "balance-blur" : ""
-                    }`}
-                  >
-                    R$ {formatCurrency(focusedPoint.value)}
-                  </span>
-                </div>
-              )}
-
-              <svg
-                className="w-full h-[136px] overflow-visible"
-                viewBox="0 0 340 130"
-                preserveAspectRatio="none"
-              >
-                <defs>
-                  <linearGradient id="trendAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#a3e635" stopOpacity="0.28" />
-                    <stop offset="100%" stopColor="#a3e635" stopOpacity="0.0" />
-                  </linearGradient>
-                </defs>
-
-                <path d={areaPath} fill="url(#trendAreaGrad)" />
-                <path
-                  d={linePath}
-                  fill="none"
-                  stroke="#b4ff00"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-
-                {/* Linha base sutil */}
-                <line
-                  x1="8"
-                  y1="122"
-                  x2="332"
-                  y2="122"
-                  stroke="rgba(255,255,255,0.08)"
-                  strokeWidth="1"
-                />
-
-                {focusedPoint && (
-                  <circle
-                    cx={focusedPoint.x}
-                    cy={focusedPoint.y}
-                    r="5"
-                    fill="#ccff00"
-                    className="drop-shadow-[0_0_8px_rgba(204,255,0,0.95)]"
+                  <defs>
+                    <linearGradient id="trendAreaGradRecharts" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#a3e635" stopOpacity={0.32} />
+                      <stop offset="100%" stopColor="#a3e635" stopOpacity={0.0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="rgba(255,255,255,0.06)"
+                    vertical={false}
                   />
-                )}
-
-                {/* Áreas clicáveis/hover para inspecionar pontos */}
-                {coords.map((pt, idx) => (
-                  <circle
-                    key={`${pt.label}-${idx}`}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r="16"
-                    fill="transparent"
-                    className="cursor-pointer"
-                    onMouseEnter={() => setActivePointIdx(idx)}
-                    onClick={() =>
-                      setActivePointIdx((prev) => (prev === idx ? null : idx))
-                    }
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "#a1a1aa", fontSize: 10 }}
+                    axisLine={false}
+                    tickLine={false}
                   />
-                ))}
-              </svg>
-
-              {/* Rótulos do Eixo X */}
-              <div className="flex items-center justify-between px-1 pt-1.5 text-[11px] font-medium text-zinc-400">
-                {coords
-                  .filter((c) => c.showAxis)
-                  .map((c, idx) => (
-                    <span key={`${c.label}-${idx}`}>{c.label}</span>
-                  ))}
-              </div>
+                  <YAxis
+                    tickFormatter={(v) => (isPrivacyHidden ? "••" : formatCompactBRL(Number(v)))}
+                    tick={{ fill: "#71717a", fontSize: 10 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    content={<DesktopChartTooltip isPrivacyHidden={isPrivacyHidden} />}
+                    cursor={{ stroke: "rgba(204,255,0,0.35)", strokeDasharray: "3 3" }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="value"
+                    name="Gastos"
+                    stroke="#ccff00"
+                    strokeWidth={2.4}
+                    fill="url(#trendAreaGradRecharts)"
+                    dot={false}
+                    activeDot={{ r: 5, fill: "#ccff00", stroke: "#000", strokeWidth: 2 }}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
             </div>
 
             {/* Seletor de Período: 1s | 1m | 6m | 1a */}
@@ -409,10 +339,7 @@ export function MonthlySpendingDetailsScreen({
                 { value: "1a", label: "1a" },
               ]}
               value={period}
-              onChange={(key) => {
-                setPeriod(key);
-                setActivePointIdx(null);
-              }}
+              onChange={(key) => setPeriod(key)}
               variant="solid"
             />
 

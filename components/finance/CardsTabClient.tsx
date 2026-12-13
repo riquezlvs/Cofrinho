@@ -252,29 +252,33 @@ export function CardsTabClient({
         </div>
       )}
 
-      <div className="flex flex-col gap-4">
-        <CardsCarousel
-          cards={cards}
-          activeSlide={safeActiveSlide}
-          scrollTrigger={scrollTrigger}
-          isPrivacyHidden={isPrivacyHidden}
-          onSelectSlide={handleSelectSlide}
-          onAddCard={openAddModal}
-        />
+      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-12 lg:items-start lg:gap-6">
+        <div className="lg:col-span-6 min-w-0">
+          <CardsCarousel
+            cards={cards}
+            activeSlide={safeActiveSlide}
+            scrollTrigger={scrollTrigger}
+            isPrivacyHidden={isPrivacyHidden}
+            onSelectSlide={handleSelectSlide}
+            onAddCard={openAddModal}
+          />
+        </div>
 
         {activeCard && (
-          <ActiveCardDetails
-            card={activeCard}
-            isPrivacyHidden={isPrivacyHidden}
-            isSettingDefault={isSettingDefault}
-            onSetDefault={handleSetDefault}
-            onEdit={openEditModal}
-            onDelete={(card) => {
-              setDeleteError("");
-              setCardToDelete(card);
-            }}
-            onOpenExtrato={onOpenExtratoWithCard}
-          />
+          <div className="lg:col-span-6 min-w-0">
+            <ActiveCardDetails
+              card={activeCard}
+              isPrivacyHidden={isPrivacyHidden}
+              isSettingDefault={isSettingDefault}
+              onSetDefault={handleSetDefault}
+              onEdit={openEditModal}
+              onDelete={(card) => {
+                setDeleteError("");
+                setCardToDelete(card);
+              }}
+              onOpenExtrato={onOpenExtratoWithCard}
+            />
+          </div>
         )}
       </div>
 
