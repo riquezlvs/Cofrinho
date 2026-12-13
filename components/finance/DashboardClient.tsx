@@ -98,6 +98,7 @@ export function DashboardClient({
   const [isAlertsOpen, setIsAlertsOpen] = useState(false);
   const [isLocalGoalsOpen, setIsLocalGoalsOpen] = useState(false);
   const [extraPeople, setExtraPeople] = useState<Person[]>([]);
+  const [updatedPeopleById, setUpdatedPeopleById] = useState<Record<string, Person>>({});
   const [deletedPersonIds, setDeletedPersonIds] = useState<Set<string>>(() => new Set());
   const [settledSplitKeys, setSettledSplitKeys] = useState<Set<string>>(() => new Set());
   const [extraPersonDebts, setExtraPersonDebts] = useState<PersonDebt[]>([]);
@@ -117,8 +118,10 @@ export function DashboardClient({
       [
         ...initialPeople,
         ...extraPeople.filter((extra) => !initialPeople.some((p) => p.id === extra.id)),
-      ].filter((p) => !deletedPersonIds.has(p.id)),
-    [initialPeople, extraPeople, deletedPersonIds]
+      ]
+        .filter((p) => !deletedPersonIds.has(p.id))
+        .map((p) => updatedPeopleById[p.id] ?? p),
+    [initialPeople, extraPeople, deletedPersonIds, updatedPeopleById]
   );
 
   const transactionsWithSettledSplits: ExtratoTransaction[] = useMemo(
@@ -618,6 +621,16 @@ export function DashboardClient({
             return next;
           });
           setExtraPeople((prev) => [...prev, newPerson]);
+          router.refresh();
+        }}
+        onPersonUpdated={(updatedPerson) => {
+          setUpdatedPeopleById((prev) => ({
+            ...prev,
+            [updatedPerson.id]: updatedPerson,
+          }));
+          setExtraPeople((prev) =>
+            prev.map((p) => (p.id === updatedPerson.id ? updatedPerson : p))
+          );
           router.refresh();
         }}
         onPersonDeleted={(personId) => {

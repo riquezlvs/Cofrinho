@@ -1271,6 +1271,79 @@ export async function createPerson(payload: {
   }
 }
 
+export async function updatePerson(
+  personId: string,
+  payload: {
+    name: string;
+    pixKey?: string;
+    phone?: string;
+  }
+): Promise<{ success: boolean; data?: Person; error?: string }> {
+  try {
+    const { supabase, user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ personId, payload });
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "updatePerson", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const idParsed = uuidSchema.safeParse(personId);
+    if (!idParsed.success) {
+      return { success: false, error: "Identificador de pessoa inválido." };
+    }
+
+    const parsed = personCreateSchema.safeParse({
+      name: payload?.name,
+      pixKey: payload?.pixKey || undefined,
+      phone: payload?.phone || undefined,
+    });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Dados inválidos para edição de pessoa.",
+      };
+    }
+
+    const { data, error } = await supabase
+      .from("people")
+      .update({
+        name: parsed.data.name,
+        pix_key: parsed.data.pixKey || null,
+        phone: parsed.data.phone || null,
+      })
+      .eq("id", idParsed.data)
+      .eq("user_id", user.id)
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      console.error("Erro ao atualizar pessoa no Supabase:", error);
+      return { success: false, error: "Não foi possível atualizar a pessoa." };
+    }
+
+    if (!data) {
+      return { success: false, error: "Pessoa não encontrada." };
+    }
+
+    return {
+      success: true,
+      data: {
+        id: data.id,
+        name: data.name,
+        pixKey: data.pix_key || undefined,
+        phone: data.phone || undefined,
+      },
+    };
+  } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro interno ao atualizar pessoa:", err);
+    return { success: false, error: "Erro interno ao atualizar pessoa." };
+  }
+}
+
 export async function deletePerson(
   personId: string
 ): Promise<{ success: boolean; error?: string }> {

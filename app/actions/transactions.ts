@@ -6,6 +6,7 @@ import { AuthError, requireAuth } from "@/lib/auth/session";
 import {
   createTransaction,
   createPerson,
+  updatePerson,
   createPersonDebt,
   deletePerson,
   deletePersonDebt,
@@ -157,6 +158,50 @@ export async function createPersonAction(payload: Parameters<typeof createPerson
     }
     console.error("Erro em createPersonAction:", err);
     return { success: false, error: "Erro interno ao cadastrar pessoa." };
+  }
+}
+
+export async function updatePersonAction(
+  personId: string,
+  payload: Parameters<typeof updatePerson>[1]
+) {
+  try {
+    const { user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ personId, payload });
+    if (injection.detected) {
+      await reportActionInjection(user.id, user.email, "updatePersonAction", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const idParsed = uuidSchema.safeParse(personId);
+    if (!idParsed.success) {
+      return { success: false, error: "Identificador de pessoa inválido." };
+    }
+
+    const parsed = personCreateSchema.safeParse({
+      name: payload?.name,
+      pixKey: payload?.pixKey || undefined,
+      phone: payload?.phone || undefined,
+    });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Dados inválidos para edição de pessoa.",
+      };
+    }
+
+    const res = await updatePerson(idParsed.data, parsed.data);
+    if (res.success) {
+      revalidatePath("/", "layout");
+    }
+    return res;
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro em updatePersonAction:", err);
+    return { success: false, error: "Erro interno ao atualizar pessoa." };
   }
 }
 

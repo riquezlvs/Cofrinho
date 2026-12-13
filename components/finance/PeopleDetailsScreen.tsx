@@ -12,6 +12,7 @@ import {
   EyeOff,
   Loader2,
   MessageCircle,
+  Pencil,
   Plus,
   QrCode,
   RotateCcw,
@@ -37,6 +38,7 @@ import {
   deletePersonDebtAction,
   settlePersonDebtAction,
   settlePersonSplitsAction,
+  updatePersonAction,
 } from "@/app/actions/transactions";
 import {
   computePeopleDebtSummary,
@@ -64,6 +66,7 @@ export interface PeopleDetailsScreenProps {
   onTogglePrivacy: () => void;
   onSelectTransaction?: (txId: string) => void;
   onPersonAdded?: (person: Person) => void;
+  onPersonUpdated?: (person: Person) => void;
   onPersonDeleted?: (personId: string) => void;
   onSplitsSettled?: (
     personId: string,
@@ -112,6 +115,7 @@ export function PeopleDetailsScreen({
   onTogglePrivacy,
   onSelectTransaction,
   onPersonAdded,
+  onPersonUpdated,
   onPersonDeleted,
   onSplitsSettled,
   onPersonDebtAdded,
@@ -150,8 +154,9 @@ export function PeopleDetailsScreen({
     }
   });
 
-  // Estado do formulário de cadastro de pessoa
+  // Estado do formulário de cadastro/edição de pessoa
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [editingPerson, setEditingPerson] = useState<Person | null>(null);
   const [newName, setNewName] = useState("");
   const [newPixKey, setNewPixKey] = useState("");
   const [newPhone, setNewPhone] = useState("");
@@ -369,7 +374,26 @@ export function PeopleDetailsScreen({
     }
   };
 
-  const handleCreatePerson = async (e: React.FormEvent) => {
+  const openCreatePersonModal = () => {
+    setEditingPerson(null);
+    setNewName("");
+    setNewPixKey("");
+    setNewPhone("");
+    setErrorMsg(null);
+    setIsAddOpen(true);
+  };
+
+  const openEditPersonModal = (person: Person, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setEditingPerson(person);
+    setNewName(person.name || "");
+    setNewPixKey(person.pixKey || "");
+    setNewPhone(person.phone || "");
+    setErrorMsg(null);
+    setIsAddOpen(true);
+  };
+
+  const handleSavePerson = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = newName.trim();
     if (!trimmedName) {
@@ -380,25 +404,40 @@ export function PeopleDetailsScreen({
     setIsSavingPerson(true);
     setErrorMsg(null);
     try {
-      const res = await createPersonAction({
+      const payload = {
         name: trimmedName,
         pixKey: newPixKey.trim() || undefined,
         phone: newPhone.trim() || undefined,
-      });
+      };
 
-      if (!res.success || !res.data) {
-        setErrorMsg(res.error || "Não foi possível cadastrar a pessoa.");
-        return;
+      if (editingPerson) {
+        const res = await updatePersonAction(editingPerson.id, payload);
+        if (!res.success || !res.data) {
+          setErrorMsg(res.error || "Não foi possível atualizar a pessoa.");
+          return;
+        }
+        onPersonUpdated?.(res.data);
+      } else {
+        const res = await createPersonAction(payload);
+        if (!res.success || !res.data) {
+          setErrorMsg(res.error || "Não foi possível cadastrar a pessoa.");
+          return;
+        }
+        onPersonAdded?.(res.data);
       }
 
-      onPersonAdded?.(res.data);
+      setEditingPerson(null);
       setNewName("");
       setNewPixKey("");
       setNewPhone("");
       setIsAddOpen(false);
     } catch (err) {
-      console.error("Erro ao cadastrar pessoa:", err);
-      setErrorMsg("Erro inesperado ao cadastrar pessoa.");
+      console.error("Erro ao salvar pessoa:", err);
+      setErrorMsg(
+        editingPerson
+          ? "Erro inesperado ao atualizar pessoa."
+          : "Erro inesperado ao cadastrar pessoa."
+      );
     } finally {
       setIsSavingPerson(false);
     }
@@ -1155,48 +1194,59 @@ export function PeopleDetailsScreen({
               </div>
             </div>
 
-            {/* 4. Excluir pessoa */}
-            <div className="pt-2 border-t border-white/[0.06] flex items-center justify-end gap-2">
-              {confirmDeletePersonId === person.id ? (
-                <>
+            {/* 4. Editar / Excluir pessoa */}
+            <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={(e) => openEditPersonModal(person, e)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass-btn text-[11px] font-semibold text-zinc-200 hover:text-white transition-colors cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Editar dados
+              </button>
+
+              <div className="flex items-center gap-2 ml-auto">
+                {confirmDeletePersonId === person.id ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={deletingPersonId === person.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmDeletePersonId(null);
+                      }}
+                      className="px-3 py-1.5 rounded-full liquid-glass-btn text-[11px] font-semibold text-zinc-300 cursor-pointer disabled:opacity-50"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingPersonId === person.id}
+                      onClick={(e) => void handleDeletePerson(person.id, e)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {deletingPersonId === person.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                      Confirmar exclusão
+                    </button>
+                  </>
+                ) : (
                   <button
                     type="button"
-                    disabled={deletingPersonId === person.id}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setConfirmDeletePersonId(null);
+                      setConfirmDeletePersonId(person.id);
                     }}
-                    className="px-3 py-1.5 rounded-full liquid-glass-btn text-[11px] font-semibold text-zinc-300 cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold text-rose-400/90 hover:text-rose-300 hover:bg-rose-500/10 border border-rose-500/20 transition-colors cursor-pointer"
                   >
-                    Cancelar
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Excluir pessoa
                   </button>
-                  <button
-                    type="button"
-                    disabled={deletingPersonId === person.id}
-                    onClick={(e) => void handleDeletePerson(person.id, e)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {deletingPersonId === person.id ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Trash2 className="w-3.5 h-3.5" />
-                    )}
-                    Confirmar exclusão
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setConfirmDeletePersonId(person.id);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold text-rose-400/90 hover:text-rose-300 hover:bg-rose-500/10 border border-rose-500/20 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Excluir pessoa
-                </button>
-              )}
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -1228,10 +1278,7 @@ export function PeopleDetailsScreen({
           )}
           <button
             type="button"
-            onClick={() => {
-              setIsAddOpen(true);
-              setErrorMsg(null);
-            }}
+            onClick={openCreatePersonModal}
             className="h-10 px-3.5 rounded-full liquid-glass-btn-accent text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -1407,19 +1454,26 @@ export function PeopleDetailsScreen({
         )}
       </div>
 
-      {/* Modal de Cadastro de Pessoa */}
+      {/* Modal de Cadastro / Edição de Pessoa */}
       <BottomSheetModal
         isOpen={isAddOpen}
-        onClose={() => setIsAddOpen(false)}
-        ariaLabel="Cadastrar nova pessoa"
+        onClose={() => {
+          setIsAddOpen(false);
+          setEditingPerson(null);
+        }}
+        ariaLabel={editingPerson ? "Editar pessoa" : "Cadastrar nova pessoa"}
         headerLeft={
           <div className="flex items-center gap-2 text-sm font-bold text-white">
-            <UserPlus className="w-4 h-4 text-[#ccff00]" />
-            <span>Cadastrar nova pessoa</span>
+            {editingPerson ? (
+              <Pencil className="w-4 h-4 text-[#ccff00]" />
+            ) : (
+              <UserPlus className="w-4 h-4 text-[#ccff00]" />
+            )}
+            <span>{editingPerson ? "Editar pessoa" : "Cadastrar nova pessoa"}</span>
           </div>
         }
       >
-        <form onSubmit={handleCreatePerson} className="space-y-3.5">
+        <form onSubmit={handleSavePerson} className="space-y-3.5">
           <div className="space-y-2.5">
             <input
               type="text"
@@ -1444,12 +1498,18 @@ export function PeopleDetailsScreen({
               onChange={(e) => setNewPhone(e.target.value)}
               className="w-full h-11 px-4 rounded-2xl liquid-glass-input text-sm text-white placeholder:text-zinc-500"
             />
+            <p className="text-[11px] text-zinc-500 px-1">
+              Dica: preencher o nome completo (como aparece no banco) e a chave Pix ajuda o Open Finance a reconhecer e abater transferências automaticamente.
+            </p>
           </div>
 
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
-              onClick={() => setIsAddOpen(false)}
+              onClick={() => {
+                setIsAddOpen(false);
+                setEditingPerson(null);
+              }}
               className="px-4 h-11 rounded-full liquid-glass-btn text-xs font-semibold text-zinc-300 cursor-pointer"
             >
               Cancelar
@@ -1460,7 +1520,7 @@ export function PeopleDetailsScreen({
               className="px-5 h-11 rounded-full liquid-glass-btn-accent text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {isSavingPerson && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              Salvar pessoa
+              {editingPerson ? "Salvar alterações" : "Salvar pessoa"}
             </button>
           </div>
         </form>
