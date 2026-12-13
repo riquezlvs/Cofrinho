@@ -67,7 +67,7 @@ export async function addCreditCardAction(payload: Parameters<typeof createCredi
 
     const result = await createCreditCard(parsed.data);
     if (result.success) {
-      revalidatePath("/");
+      revalidatePath("/", "layout");
     }
     return result;
   } catch (err) {
@@ -107,7 +107,7 @@ export async function updateCreditCardAction(
 
     const result = await updateCreditCard(idParsed.data, updatesParsed.data);
     if (result.success) {
-      revalidatePath("/");
+      revalidatePath("/", "layout");
     }
     return result;
   } catch (err) {
@@ -136,7 +136,7 @@ export async function deleteCreditCardAction(cardId: string) {
 
     const result = await deleteCreditCard(idParsed.data);
     if (result.success) {
-      revalidatePath("/");
+      revalidatePath("/", "layout");
     }
     return result;
   } catch (err) {

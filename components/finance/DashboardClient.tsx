@@ -23,6 +23,7 @@ import { PredictiveAlertsCenter } from "@/components/finance/PredictiveAlertsCen
 import { GoalsScreen } from "@/components/finance/GoalsScreen";
 import { BottomSheetModal } from "@/components/ui/BottomSheetModal";
 import { computePredictiveAlerts } from "@/lib/wrappedAndAlerts";
+import { sortCardsWithDefaultFirst } from "@/lib/cards";
 import {
   DashboardData,
   CreditCardSummary,
@@ -77,7 +78,14 @@ export function DashboardClient({
   const [internalPrivacy, setInternalPrivacy] = useState(false);
   const isPrivacyHidden = externalPrivacy !== undefined ? externalPrivacy : internalPrivacy;
   const [selectedSegment, setSelectedSegment] = useState<SegmentType>("contas");
-  const [cards, setCards] = useState<CreditCardSummary[]>(initialData.creditCards || []);
+  const [prevInitialCards, setPrevInitialCards] = useState(initialData.creditCards);
+  const [cards, setCards] = useState<CreditCardSummary[]>(() =>
+    sortCardsWithDefaultFirst(initialData.creditCards || [])
+  );
+  if (initialData.creditCards !== prevInitialCards) {
+    setPrevInitialCards(initialData.creditCards);
+    setCards(sortCardsWithDefaultFirst(initialData.creditCards || []));
+  }
   const [extraAccounts, setExtraAccounts] = useState<AccountSummary[]>([]);
   const [isAccountsDetailsOpen, setIsAccountsDetailsOpen] = useState(false);
   const [isSubscriptionsDetailsOpen, setIsSubscriptionsDetailsOpen] = useState(false);
@@ -367,7 +375,10 @@ export function DashboardClient({
             cards={cards}
             userName={userName}
             isPrivacyHidden={isPrivacyHidden}
-            onCardsChange={(newCards) => setCards(newCards)}
+            onCardsChange={(newCards) => {
+              setCards(sortCardsWithDefaultFirst(newCards));
+              router.refresh();
+            }}
             onOpenExtratoWithCard={(cardId) =>
               handleNavigateExtrato({ cardId, period: "invoice" })
             }

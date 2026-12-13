@@ -38,7 +38,12 @@ import {
 } from "@/types/finance";
 import { addMonths } from "@/lib/dateUtils";
 import { detectBrand } from "@/lib/brands";
-import { doesTransactionBelongToCycle, getBillingCycleByOffset } from "@/lib/billingCycle";
+import {
+  doesTransactionBelongToCycle,
+  getBillingCycleByOffset,
+  getBillingCycleForDate,
+} from "@/lib/billingCycle";
+import { sortCardsWithDefaultFirst } from "@/lib/cards";
 
 export type {
   DashboardData,
@@ -136,7 +141,12 @@ export async function getDashboardData(): Promise<DashboardData> {
   // 2. Buscar Contas, Cartões, Categorias e Transações em paralelo no Supabase
   const [accountsRes, cardsRes, categoriesRes, transactionsRes] = await Promise.all([
     supabase.from("accounts").select("*").eq("user_id", userId),
-    supabase.from("credit_cards").select("*").eq("user_id", userId),
+    supabase
+      .from("credit_cards")
+      .select("*")
+      .eq("user_id", userId)
+      .order("is_default", { ascending: false })
+      .order("created_at", { ascending: true }),
     supabase.from("categories").select("*").eq("user_id", userId),
     supabase
       .from("transactions")
@@ -248,7 +258,8 @@ export async function getDashboardData(): Promise<DashboardData> {
   // 5. Processamento dos Cartões de Crédito e Fatura Total
   const currentCompetencePrefix = `${currentYear}-${String(currentMonthIndex + 1).padStart(2, "0")}`;
 
-  const creditCards: CreditCardSummary[] = rawCards.map((c) => {
+  const creditCards: CreditCardSummary[] = sortCardsWithDefaultFirst(
+    rawCards.map((c) => {
     const closingDayNum = c.closing_day || 24;
     const dueDayNum = c.due_day || 1;
     const currentCycle = getBillingCycleByOffset(closingDayNum, dueDayNum, 0, now);
@@ -302,10 +313,11 @@ export async function getDashboardData(): Promise<DashboardData> {
       color: c.color,
       isDefault: Boolean(c.is_default),
     };
-  });
+  })
+  );
 
   const defaultCard: CreditCardSummary =
-    creditCards.find((c) => rawCards.find((rc) => rc.id === c.id)?.is_default) ||
+    creditCards.find((c) => c.isDefault) ||
     creditCards[0] || {
       id: "",
       cardName: "",
@@ -740,7 +752,12 @@ export async function getExtratoData(): Promise<ExtratoData> {
       .order("created_at", { ascending: false }),
     supabase.from("categories").select("*").eq("user_id", userId),
     supabase.from("accounts").select("*").eq("user_id", userId),
-    supabase.from("credit_cards").select("*").eq("user_id", userId),
+    supabase
+      .from("credit_cards")
+      .select("*")
+      .eq("user_id", userId)
+      .order("is_default", { ascending: false })
+      .order("created_at", { ascending: true }),
     supabase.from("people").select("*").eq("user_id", userId).order("name"),
     supabase.from("splits").select("*").eq("user_id", userId),
     supabase
@@ -789,15 +806,17 @@ export async function getExtratoData(): Promise<ExtratoData> {
 
   const creditCards =
     rawCards.length > 0
-      ? rawCards.map((c) => ({
-          id: c.id,
-          name: c.name,
-          closingDay: c.closing_day || 24,
-          dueDay: c.due_day || 1,
-          creditLimit: Number(c.credit_limit || 0),
-          color: c.color || undefined,
-          isDefault: Boolean(c.is_default),
-        }))
+      ? sortCardsWithDefaultFirst(
+          rawCards.map((c) => ({
+            id: c.id,
+            name: c.name,
+            closingDay: c.closing_day || 24,
+            dueDay: c.due_day || 1,
+            creditLimit: Number(c.credit_limit || 0),
+            color: c.color || undefined,
+            isDefault: Boolean(c.is_default),
+          }))
+        )
       : [];
 
   const splitsByTx: Record<string, TransactionSplit[]> = {};
@@ -2026,7 +2045,7 @@ export async function updateTransaction(
 
     const { data: existingTxMeta, error: fetchErr } = await supabase
       .from("transactions")
-      .select("tags, competence_date, installment_group_id, installment_number")
+      .select("tags, competence_date, installment_group_id, installment_number, transaction_date, credit_card_id, payment_method")
       .eq("id", validTxId)
       .eq("user_id", user.id)
       .single();
@@ -2044,6 +2063,42 @@ export async function updateTransaction(
     if (validUpdates.accountId !== undefined) payload.account_id = validUpdates.accountId;
     if (validUpdates.creditCardId !== undefined) payload.credit_card_id = validUpdates.creditCardId;
 
+    const effectiveCreditCardId: string | null =
+      validUpdates.creditCardId !== undefined
+        ? validUpdates.creditCardId
+        : (existingTxMeta.credit_card_id ?? null);
+    const creditCardChanged =
+      validUpdates.creditCardId !== undefined &&
+      validUpdates.creditCardId !== (existingTxMeta.credit_card_id ?? null);
+
+    let targetCardCycleInfo: { closingDay: number; dueDay: number } | null = null;
+    if (effectiveCreditCardId && (creditCardChanged || validUpdates.transactionDate !== undefined)) {
+      const { data: targetCard } = await supabase
+        .from("credit_cards")
+        .select("closing_day, due_day")
+        .eq("id", effectiveCreditCardId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (targetCard) {
+        targetCardCycleInfo = {
+          closingDay: targetCard.closing_day || 24,
+          dueDay: targetCard.due_day || 1,
+        };
+      }
+    }
+
+    const computeCompetenceDate = (dateStr: string): string => {
+      if (targetCardCycleInfo) {
+        const cycle = getBillingCycleForDate(
+          dateStr,
+          targetCardCycleInfo.closingDay,
+          targetCardCycleInfo.dueDay
+        );
+        return `${cycle.cycleKey}-01`;
+      }
+      return `${dateStr.slice(0, 7)}-01`;
+    };
+
     let timeTagToSet: string | undefined;
     let editedDateOnly: string | undefined;
     if (validUpdates.transactionDate !== undefined) {
@@ -2055,12 +2110,14 @@ export async function updateTransaction(
       editedDateOnly = validUpdates.transactionDate;
       payload.transaction_date = dateOnly;
       if (existingTxMeta.competence_date) {
-        payload.competence_date = `${dateOnly.slice(0, 7)}-01`;
+        payload.competence_date = computeCompetenceDate(dateOnly);
       }
       if (updateHasTime && updateRawTime) {
         const timePart = updateRawTime.slice(0, 5);
         if (timePart) timeTagToSet = `#hora_${timePart}`;
       }
+    } else if (creditCardChanged && existingTxMeta.competence_date && existingTxMeta.transaction_date) {
+      payload.competence_date = computeCompetenceDate(existingTxMeta.transaction_date);
     }
 
     if (validUpdates.installmentTotal !== undefined) {
@@ -2135,35 +2192,40 @@ export async function updateTransaction(
             .eq("user_id", user.id);
         }
 
-        if (editedDateOnly !== undefined) {
+        if (editedDateOnly !== undefined || creditCardChanged) {
           const { data: groupParcels } = await supabase
             .from("transactions")
-            .select("id, installment_number, competence_date, tags")
+            .select("id, installment_number, transaction_date, competence_date, tags")
             .eq("installment_group_id", existingTxMeta.installment_group_id)
             .eq("user_id", user.id);
           const anchorInst = editedParcelNumber ?? (existingTxMeta.installment_number || 1);
           for (const gp of groupParcels || []) {
             if (gp.id === validTxId) continue;
-            const delta = (gp.installment_number || 1) - anchorInst;
-            const shiftedDate = addMonths(editedDateOnly, delta);
-            const parcelUpdate: Record<string, unknown> = {
-              transaction_date: shiftedDate,
-            };
-            if (gp.competence_date) {
-              parcelUpdate.competence_date = `${shiftedDate.slice(0, 7)}-01`;
+            const parcelUpdate: Record<string, unknown> = {};
+            if (editedDateOnly !== undefined) {
+              const delta = (gp.installment_number || 1) - anchorInst;
+              const shiftedDate = addMonths(editedDateOnly, delta);
+              parcelUpdate.transaction_date = shiftedDate;
+              if (gp.competence_date) {
+                parcelUpdate.competence_date = computeCompetenceDate(shiftedDate);
+              }
+              if (timeTagToSet !== undefined) {
+                const gpTags = Array.isArray(gp.tags)
+                  ? gp.tags.filter((tg: string) => !tg.startsWith("#hora_"))
+                  : [];
+                gpTags.push(timeTagToSet);
+                parcelUpdate.tags = gpTags;
+              }
+            } else if (creditCardChanged && gp.competence_date && gp.transaction_date) {
+              parcelUpdate.competence_date = computeCompetenceDate(gp.transaction_date);
             }
-            if (timeTagToSet !== undefined) {
-              const gpTags = Array.isArray(gp.tags)
-                ? gp.tags.filter((tg: string) => !tg.startsWith("#hora_"))
-                : [];
-              gpTags.push(timeTagToSet);
-              parcelUpdate.tags = gpTags;
+            if (Object.keys(parcelUpdate).length > 0) {
+              await supabase
+                .from("transactions")
+                .update(parcelUpdate)
+                .eq("id", gp.id)
+                .eq("user_id", user.id);
             }
-            await supabase
-              .from("transactions")
-              .update(parcelUpdate)
-              .eq("id", gp.id)
-              .eq("user_id", user.id);
           }
         }
 

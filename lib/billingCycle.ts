@@ -174,3 +174,19 @@ export function doesTransactionBelongToCycle(
   const dateOnly = txDateStr.includes("T") ? txDateStr.split("T")[0] : txDateStr;
   return dateOnly >= cycle.startDate && dateOnly <= cycle.endDate;
 }
+
+/**
+ * Calcula o ciclo de fatura ao qual uma data específica de compra pertence,
+ * seguindo a regra [fechamento_anterior, fechamento_atual).
+ */
+export function getBillingCycleForDate(
+  txDateStr: string,
+  closingDay: number = 24,
+  dueDay: number = 1
+): BillingCycleWindow {
+  const dateOnly = txDateStr.includes("T") ? txDateStr.split("T")[0] : txDateStr;
+  const [y, m, d] = dateOnly.split("-").map(Number);
+  const refDate =
+    y && m && d ? new Date(y, m - 1, d) : new Date();
+  return getBillingCycleByOffset(closingDay, dueDay, 0, refDate);
+}

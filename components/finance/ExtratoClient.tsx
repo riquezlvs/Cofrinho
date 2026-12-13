@@ -78,6 +78,7 @@ import {
   getBillingCycleByOffset,
 } from "@/lib/billingCycle";
 import { getGoogleFaviconUrl } from "@/lib/brands";
+import { sortCardsWithDefaultFirst } from "@/lib/cards";
 import { Portal } from "@/components/ui/Portal";
 
 export interface ExtratoClientProps {
@@ -925,7 +926,7 @@ export function ExtratoClient({
   }, [initialData.accounts]);
 
   const availableCards = useMemo(() => {
-    return initialData.creditCards || [];
+    return sortCardsWithDefaultFirst(initialData.creditCards || []);
   }, [initialData.creditCards]);
 
   // Lista de bancos disponíveis para o filtro: apenas os essenciais Santander e Nubank
