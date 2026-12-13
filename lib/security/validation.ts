@@ -254,24 +254,6 @@ export const creditCardCreateSchema = z.object({
 
 export const creditCardUpdateSchema = creditCardCreateSchema.partial();
 
-export const goalCreateSchema = z.object({
-  title: safeText(1, 120),
-  icon: safeText(1, 50).optional(),
-  target_amount: z.coerce.number().finite().positive().max(100_000_000),
-  current_amount: z.coerce.number().finite().min(0).max(100_000_000).optional(),
-  deadline: dateYmdSchema.optional().nullable(),
-  color: safeText(1, 32).optional(),
-});
-
-export const goalContributeSchema = z.object({
-  goalId: uuidSchema,
-  amount: z.coerce
-    .number()
-    .finite()
-    .refine((v) => v !== 0, "O valor da contribuição deve ser diferente de zero.")
-    .refine((v) => Math.abs(v) <= 100_000_000, "Valor excede o limite permitido."),
-});
-
 export const eventCreateSchema = z
   .object({
     name: safeText(1, 120),
@@ -303,6 +285,50 @@ export const personDebtCreateSchema = z.object({
   installmentTotal: z.coerce.number().int().min(1).max(60).optional().default(1),
   notes: safeText(0, 300).optional(),
 });
+
+const yearMonthSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Mês alvo inválido (use AAAA-MM).");
+
+const expectedIncomeCategoryEnum = z.enum([
+  "salary",
+  "advance",
+  "bonus",
+  "freelance",
+  "investment",
+  "other",
+]);
+
+const expectedIncomeRecurrenceEnum = z.enum(["monthly", "once", "yearly"]);
+
+export const expectedIncomeCreateSchema = z.object({
+  title: safeText(1, 120),
+  category: expectedIncomeCategoryEnum.optional().default("salary"),
+  amount: z.coerce.number().finite().positive("O valor deve ser maior que zero.").max(100_000_000),
+  recurrence: expectedIncomeRecurrenceEnum.optional().default("monthly"),
+  dayOfMonth: z.coerce.number().int().min(1).max(31).optional().default(5),
+  targetMonth: yearMonthSchema.optional().nullable(),
+  monthOfYear: z.coerce.number().int().min(1).max(12).optional().nullable(),
+  isActive: z.boolean().optional().default(true),
+  notes: safeText(0, 300).optional().nullable(),
+});
+
+export const expectedIncomeUpdateSchema = z
+  .object({
+    title: safeText(1, 120).optional(),
+    category: expectedIncomeCategoryEnum.optional(),
+    amount: z.coerce.number().finite().positive("O valor deve ser maior que zero.").max(100_000_000).optional(),
+    recurrence: expectedIncomeRecurrenceEnum.optional(),
+    dayOfMonth: z.coerce.number().int().min(1).max(31).optional(),
+    targetMonth: yearMonthSchema.optional().nullable(),
+    monthOfYear: z.coerce.number().int().min(1).max(12).optional().nullable(),
+    isActive: z.boolean().optional(),
+    notes: safeText(0, 300).optional().nullable(),
+  })
+  .refine((obj) => Object.keys(obj).length > 0, {
+    message: "Informe ao menos um campo para atualização.",
+  });
 
 export const pluggySyncSchema = z.object({
   itemId: z
@@ -385,14 +411,6 @@ export const chatExecuteSchema = z.object({
         installmentTotal: z.coerce.number().int().min(1).max(120).optional(),
         transactionDate: dateYmdSchema.optional(),
         splitPersonNames: z.array(safeText(1, 100)).max(20).optional(),
-      }),
-    }),
-    z.object({
-      type: z.literal("contribute_goal"),
-      label: safeText(1, 200).optional(),
-      payload: z.object({
-        goalTitle: safeText(1, 120),
-        amount: z.coerce.number().finite().positive().max(100_000_000),
       }),
     }),
     z.object({

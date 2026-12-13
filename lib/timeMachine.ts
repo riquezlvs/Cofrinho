@@ -1,11 +1,17 @@
 import {
   AccountSummary,
   CreditCardSummary,
+  ExpectedIncome,
   ExtratoTransaction,
+  PersonDebt,
   SubscriptionSummary,
 } from "@/types/finance";
 import { getBillingCycleByOffset } from "@/lib/billingCycle";
 import { addMonths } from "@/lib/dateUtils";
+import { getExpectedIncomeForMonth } from "@/lib/expectedIncomes";
+
+export type ProjectionHorizon = 3 | 6 | 12 | 24;
+export type VariableSpendMode = "realistic" | "lean" | "custom" | "none";
 
 export type WhatIfScenario =
   | {
@@ -49,6 +55,13 @@ export interface TwelveMonthProjectionInput {
   allTransactions: ExtratoTransaction[];
   totalAccountsBalance?: number;
   monthlyIncome?: number;
+  expectedIncomes?: ExpectedIncome[];
+  personDebts?: PersonDebt[];
+  horizonMonths?: ProjectionHorizon;
+  variableSpendMode?: VariableSpendMode;
+  customVariableMonthly?: number;
+  includePersonDebts?: boolean;
+  minReserveTarget?: number;
   scenarios?: WhatIfScenario[];
   referenceDate?: Date;
 }
@@ -61,12 +74,16 @@ export interface ProjectionMonthPoint {
   fullLabel: string;
   income: number;
   simulatedIncome: number;
+  incomeItems: { title: string; amount: number; category: string }[];
   cardBills: number;
   simulatedCardBills: number;
   installmentsAmount: number;
   simulatedInstallmentsAmount: number;
   fixedCosts: number;
   simulatedFixedCosts: number;
+  variableCosts: number;
+  simulatedVariableCosts: number;
+  personDebtsDue: number;
   monthlyCutSavings: number;
   safeToSpend: number;
   simulatedSafeToSpend: number;
@@ -74,18 +91,31 @@ export interface ProjectionMonthPoint {
   simulatedNetBalance: number;
   deltaSafeToSpend: number;
   deltaNetBalance: number;
+  belowReserveFloor: boolean;
+  simulatedBelowReserveFloor: boolean;
 }
 
 export interface TwelveMonthProjectionResult {
   months: ProjectionMonthPoint[];
+  horizonMonths: ProjectionHorizon;
   estimatedMonthlyIncome: number;
-  incomeSource: "explicit" | "transactions" | "fallback";
+  incomeSource: "expected_incomes" | "explicit" | "transactions" | "fallback";
+  historicalVariableMonthly: number;
+  appliedVariableMonthly: number;
+  variableSpendMode: VariableSpendMode;
+  minReserveTarget: number;
   startingBalance: number;
   baselineSubscriptionsMonthly: number;
   peakInvoiceMonth: ProjectionMonthPoint;
   simulatedPeakInvoiceMonth: ProjectionMonthPoint;
   worstSafeToSpendMonth: ProjectionMonthPoint;
   simulatedWorstSafeToSpendMonth: ProjectionMonthPoint;
+  lowestBalanceMonth: ProjectionMonthPoint;
+  simulatedLowestBalanceMonth: ProjectionMonthPoint;
+  monthsBelowReserveCount: number;
+  simulatedMonthsBelowReserveCount: number;
+  healthScore: number;
+  simulatedHealthScore: number;
   accumulatedMonthlyImpact: number;
   averageMonthlyImpact: number;
   totalTwelveMonthDelta: number;
@@ -106,6 +136,7 @@ export interface CardRecommendationItem {
   limit: number;
   spent: number;
   utilizationPct: number;
+  fitsPurchase: boolean;
   score: number;
   isRecommended: boolean;
   badge: string;
@@ -116,6 +147,19 @@ export interface CardRecommendationResult {
   bestCard: CardRecommendationItem | null;
   ranking: CardRecommendationItem[];
   summaryReason: string;
+}
+
+export type AffordabilityVerdict = "comfortable" | "caution" | "tight" | "deficit";
+
+export interface PurchaseAffordabilityResult {
+  verdict: AffordabilityVerdict;
+  label: string;
+  explanation: string;
+  parcelAmount: number;
+  worstMonthLabel: string;
+  worstMonthSafeAfter: number;
+  lowestBalanceAfter: number;
+  recommendedCard: CardRecommendationItem | null;
 }
 
 const MONTH_NAMES_PT = [
@@ -174,7 +218,16 @@ function extractMonthKey(tx: ExtratoTransaction): string | null {
   return /^\d{4}-\d{2}$/.test(key) ? key : null;
 }
 
-function estimateMonthlyIncome(
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 !== 0
+    ? sorted[mid]
+    : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function estimateFallbackMonthlyIncome(
   allTransactions: ExtratoTransaction[],
   explicitIncome: number | undefined,
   currentMonthKey: string
@@ -221,6 +274,36 @@ function estimateMonthlyIncome(
   return { amount: DEFAULT_INCOME_FALLBACK, source: "fallback" };
 }
 
+/**
+ * Estima gastos variáveis mensais (despesas do dia a dia não-fixas e não-parceladas)
+ * usando a mediana dos últimos 3 meses fechados/ativos para evitar distorção por picos.
+ */
+export function estimateMonthlyVariableSpending(
+  allTransactions: ExtratoTransaction[],
+  currentMonthKey: string
+): number {
+  const byMonth = new Map<string, number>();
+
+  for (const tx of allTransactions) {
+    if (tx.type !== "expense" || tx.isHidden) continue;
+    if (tx.isFixed) continue;
+    if ((tx.installmentTotal || 1) > 1) continue;
+    const amt = Number(tx.amount || 0);
+    if (amt <= 0 || amt > 8000) continue; // ignora outliers pontuais muito altos
+    const key = extractMonthKey(tx);
+    if (!key || key > currentMonthKey) continue;
+    byMonth.set(key, round2((byMonth.get(key) || 0) + amt));
+  }
+
+  const sortedKeys = Array.from(byMonth.keys())
+    .sort((a, b) => b.localeCompare(a))
+    .slice(0, 3);
+
+  if (sortedKeys.length === 0) return 0;
+  const vals = sortedKeys.map((k) => byMonth.get(k) || 0);
+  return round2(median(vals));
+}
+
 function computeStartingBalance(
   accounts: AccountSummary[],
   totalAccountsBalance?: number
@@ -264,7 +347,6 @@ function collectInstallmentsByMonth(
 
   for (const [, group] of groups) {
     if (group.length > 1) {
-      // Parcelas já expandidas individualmente no extrato
       for (const parcel of group) {
         const key = extractMonthKey(parcel);
         if (!key) continue;
@@ -304,9 +386,50 @@ function collectInstallmentsByMonth(
   return byMonth;
 }
 
+function collectPersonDebtsByMonth(personDebts: PersonDebt[] = []): Map<string, number> {
+  const byMonth = new Map<string, number>();
+  for (const debt of personDebts) {
+    if (debt.isPaid) continue;
+    const due = (debt.dueDate || "").slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(due)) continue;
+    byMonth.set(due, round2((byMonth.get(due) || 0) + Math.max(0, Number(debt.amount || 0))));
+  }
+  return byMonth;
+}
+
+function computeHealthScore(
+  months: ProjectionMonthPoint[],
+  useSimulated: boolean,
+  minReserveTarget: number
+): number {
+  if (months.length === 0) return 50;
+  let positiveMonths = 0;
+  let aboveReserveMonths = 0;
+  let totalSavingsRate = 0;
+
+  for (const m of months) {
+    const safe = useSimulated ? m.simulatedSafeToSpend : m.safeToSpend;
+    const bal = useSimulated ? m.simulatedNetBalance : m.netBalance;
+    const inc = useSimulated ? m.simulatedIncome : m.income;
+
+    if (safe >= 0) positiveMonths += 1;
+    if (bal >= minReserveTarget) aboveReserveMonths += 1;
+    if (inc > 0) {
+      totalSavingsRate += Math.max(-0.5, Math.min(0.5, safe / inc));
+    }
+  }
+
+  const positiveScore = (positiveMonths / months.length) * 45;
+  const reserveScore = (aboveReserveMonths / months.length) * 35;
+  const avgRate = totalSavingsRate / months.length;
+  const savingsScore = Math.max(0, Math.min(20, ((avgRate + 0.1) / 0.35) * 20));
+  return Math.max(0, Math.min(100, Math.round(positiveScore + reserveScore + savingsScore)));
+}
+
 /**
- * Constrói a projeção financeira de 12 meses cruzando saldo inicial, renda estimada,
- * assinaturas recorrentes, parcelas futuras e cenários "E se...".
+ * Constrói a projeção financeira dinâmica (3m, 6m, 12m ou 24m) cruzando saldo inicial,
+ * rendas previstas (salário + adicionais), assinaturas, parcelas futuras, gastos variáveis
+ * configuráveis, dívidas com pessoas, reserva mínima e cenários "E se...".
  */
 export function buildTwelveMonthProjection(
   input: TwelveMonthProjectionInput
@@ -316,17 +439,69 @@ export function buildTwelveMonthProjection(
   const baseMonth = refDate.getMonth();
   const currentMonthKey = `${baseYear}-${String(baseMonth + 1).padStart(2, "0")}`;
 
+  const horizonMonths: ProjectionHorizon = input.horizonMonths ?? 12;
+  const variableSpendMode: VariableSpendMode = input.variableSpendMode ?? "realistic";
+  const minReserveTarget = Math.max(0, round2(Number(input.minReserveTarget || 0)));
+  const includePersonDebts = input.includePersonDebts !== false;
+
   const startingBalance = computeStartingBalance(
     input.accounts || [],
     input.totalAccountsBalance
   );
 
-  const { amount: estimatedMonthlyIncome, source: incomeSource } =
-    estimateMonthlyIncome(
-      input.allTransactions || [],
-      input.monthlyIncome,
-      currentMonthKey
-    );
+  const activeExpectedIncomes = (input.expectedIncomes || []).filter((i) => i.isActive);
+  const hasExpectedIncomes = activeExpectedIncomes.length > 0;
+
+  const fallbackIncome = estimateFallbackMonthlyIncome(
+    input.allTransactions || [],
+    input.monthlyIncome,
+    currentMonthKey
+  );
+
+  const currentMonthRealizedIncome = round2(
+    (input.allTransactions || [])
+      .filter(
+        (tx) =>
+          tx.type === "income" &&
+          !tx.isHidden &&
+          extractMonthKey(tx) === currentMonthKey
+      )
+      .reduce((sum, tx) => sum + Math.max(0, Number(tx.amount || 0)), 0)
+  );
+
+  const currentMonthExpected = getExpectedIncomeForMonth(
+    activeExpectedIncomes,
+    currentMonthKey
+  );
+
+  const incomeSource: TwelveMonthProjectionResult["incomeSource"] = hasExpectedIncomes
+    ? "expected_incomes"
+    : fallbackIncome.source;
+
+  const estimatedMonthlyIncome = hasExpectedIncomes
+    ? round2(
+        Math.max(
+          currentMonthExpected.total,
+          activeExpectedIncomes
+            .filter((i) => i.recurrence === "monthly")
+            .reduce((sum, i) => sum + Number(i.amount || 0), 0)
+        )
+      )
+    : fallbackIncome.amount;
+
+  const historicalVariableMonthly = estimateMonthlyVariableSpending(
+    input.allTransactions || [],
+    currentMonthKey
+  );
+
+  const appliedVariableMonthly =
+    variableSpendMode === "none"
+      ? 0
+      : variableSpendMode === "lean"
+      ? round2(historicalVariableMonthly * 0.8)
+      : variableSpendMode === "custom"
+      ? Math.max(0, round2(Number(input.customVariableMonthly ?? historicalVariableMonthly)))
+      : historicalVariableMonthly;
 
   const subItems = input.subscriptions?.items || [];
   const subsMonthly =
@@ -334,7 +509,6 @@ export function buildTwelveMonthProjection(
       ? subItems.reduce((sum, item) => sum + Math.max(0, Number(item.amount || 0)), 0)
       : Math.max(0, Number(input.subscriptions?.monthlyAmount || 0));
 
-  // Despesas fixas maiores (>= R$ 500) não contabilizadas em assinaturas
   const subTitlesNormalized = new Set(
     subItems.map((s) => (s.name || "").trim().toLowerCase())
   );
@@ -358,8 +532,10 @@ export function buildTwelveMonthProjection(
   const installmentsByMonth = collectInstallmentsByMonth(
     input.allTransactions || []
   );
+  const personDebtsByMonth = includePersonDebts
+    ? collectPersonDebtsByMonth(input.personDebts || [])
+    : new Map<string, number>();
 
-  // Para o mês atual (offset 0), considera faturas em aberto dos cartões + lançamentos à vista no crédito
   const cardsOpenSpent = round2(
     (input.cards || []).reduce(
       (sum, c) => sum + Math.max(0, Number(c.spent || 0)),
@@ -377,6 +553,13 @@ export function buildTwelveMonthProjection(
       .reduce((sum, tx) => sum + Math.max(0, Number(tx.amount || 0)), 0)
   );
 
+  // No mês 0, parte dos gastos variáveis já ocorreu no cartão/conta; usamos apenas o restante estimado
+  const daysInCurrMonth = new Date(baseYear, baseMonth + 1, 0).getDate();
+  const remainingMonthFraction = Math.max(
+    0,
+    Math.min(1, (daysInCurrMonth - refDate.getDate()) / daysInCurrMonth)
+  );
+
   const activeScenarios = (input.scenarios || []).filter(
     (s) => s.enabled !== false
   );
@@ -385,7 +568,7 @@ export function buildTwelveMonthProjection(
   let runningBaselineNet = startingBalance;
   let runningSimulatedNet = startingBalance;
 
-  for (let offset = 0; offset < 12; offset++) {
+  for (let offset = 0; offset < horizonMonths; offset++) {
     const dt = new Date(baseYear, baseMonth + offset, 1);
     const y = dt.getFullYear();
     const m0 = dt.getMonth();
@@ -397,13 +580,44 @@ export function buildTwelveMonthProjection(
     const monthLabel = `${MONTH_NAMES_PT[m0].slice(0, 3)}/${String(y).slice(-2)}`;
     const fullLabel = `${MONTH_NAMES_PT[m0]} ${y}`;
 
+    const monthExpected = getExpectedIncomeForMonth(activeExpectedIncomes, monthKey);
+    const baselineMonthIncome = hasExpectedIncomes
+      ? offset === 0
+        ? round2(Math.max(currentMonthRealizedIncome, monthExpected.total))
+        : monthExpected.total
+      : fallbackIncome.amount;
+
+    const incomeItems = hasExpectedIncomes
+      ? monthExpected.items.map((item) => ({
+          title: item.title,
+          amount: Number(item.amount || 0),
+          category: item.category,
+        }))
+      : [
+          {
+            title:
+              fallbackIncome.source === "fallback"
+                ? "Renda padrão estimada"
+                : "Média de entradas",
+            amount: fallbackIncome.amount,
+            category: "salary",
+          },
+        ];
+
     const monthInstallments = round2(installmentsByMonth.get(monthKey) || 0);
     const baselineCardBills =
       offset === 0
         ? round2(Math.max(cardsOpenSpent, monthInstallments + month0OneOffCardSpend))
         : monthInstallments;
 
-    let simIncome = estimatedMonthlyIncome;
+    const monthVariableCosts =
+      offset === 0
+        ? round2(appliedVariableMonthly * remainingMonthFraction)
+        : appliedVariableMonthly;
+
+    const personDebtsDue = round2(personDebtsByMonth.get(monthKey) || 0);
+
+    let simIncome = baselineMonthIncome;
     let simCardBills = baselineCardBills;
     let simInstallments = monthInstallments;
     let cancelledSubsTotal = 0;
@@ -441,12 +655,23 @@ export function buildTwelveMonthProjection(
     simInstallments = round2(simInstallments);
     const simFixedCosts = round2(Math.max(0, baselineFixedCosts - cancelledSubsTotal));
     const monthlyCutSavings = round2(cutSavingsTotal);
+    const simVariableCosts = round2(Math.max(0, monthVariableCosts - monthlyCutSavings));
+    const leftoverCutSavings = round2(Math.max(0, monthlyCutSavings - monthVariableCosts));
 
     const baselineSafeToSpend = round2(
-      estimatedMonthlyIncome - baselineCardBills - baselineFixedCosts
+      baselineMonthIncome -
+        baselineCardBills -
+        baselineFixedCosts -
+        monthVariableCosts -
+        personDebtsDue
     );
     const simulatedSafeToSpend = round2(
-      simIncome - simCardBills - simFixedCosts + monthlyCutSavings
+      simIncome -
+        simCardBills -
+        simFixedCosts -
+        simVariableCosts -
+        personDebtsDue +
+        leftoverCutSavings
     );
 
     runningBaselineNet = round2(runningBaselineNet + baselineSafeToSpend);
@@ -458,14 +683,18 @@ export function buildTwelveMonthProjection(
       monthLabel,
       shortLabel,
       fullLabel,
-      income: estimatedMonthlyIncome,
+      income: baselineMonthIncome,
       simulatedIncome: simIncome,
+      incomeItems,
       cardBills: baselineCardBills,
       simulatedCardBills: simCardBills,
       installmentsAmount: monthInstallments,
       simulatedInstallmentsAmount: simInstallments,
       fixedCosts: baselineFixedCosts,
       simulatedFixedCosts: simFixedCosts,
+      variableCosts: monthVariableCosts,
+      simulatedVariableCosts: simVariableCosts,
+      personDebtsDue,
       monthlyCutSavings,
       safeToSpend: baselineSafeToSpend,
       simulatedSafeToSpend,
@@ -473,6 +702,8 @@ export function buildTwelveMonthProjection(
       simulatedNetBalance: runningSimulatedNet,
       deltaSafeToSpend: round2(simulatedSafeToSpend - baselineSafeToSpend),
       deltaNetBalance: round2(runningSimulatedNet - runningBaselineNet),
+      belowReserveFloor: runningBaselineNet < minReserveTarget,
+      simulatedBelowReserveFloor: runningSimulatedNet < minReserveTarget,
     });
   }
 
@@ -480,39 +711,61 @@ export function buildTwelveMonthProjection(
   let simulatedPeakInvoiceMonth = months[0];
   let worstSafeToSpendMonth = months[0];
   let simulatedWorstSafeToSpendMonth = months[0];
+  let lowestBalanceMonth = months[0];
+  let simulatedLowestBalanceMonth = months[0];
+  let monthsBelowReserveCount = 0;
+  let simulatedMonthsBelowReserveCount = 0;
 
   for (const pt of months) {
-    if (pt.cardBills > peakInvoiceMonth.cardBills) {
-      peakInvoiceMonth = pt;
-    }
+    if (pt.cardBills > peakInvoiceMonth.cardBills) peakInvoiceMonth = pt;
     if (pt.simulatedCardBills > simulatedPeakInvoiceMonth.simulatedCardBills) {
       simulatedPeakInvoiceMonth = pt;
     }
-    if (pt.safeToSpend < worstSafeToSpendMonth.safeToSpend) {
-      worstSafeToSpendMonth = pt;
-    }
+    if (pt.safeToSpend < worstSafeToSpendMonth.safeToSpend) worstSafeToSpendMonth = pt;
     if (pt.simulatedSafeToSpend < simulatedWorstSafeToSpendMonth.simulatedSafeToSpend) {
       simulatedWorstSafeToSpendMonth = pt;
     }
+    if (pt.netBalance < lowestBalanceMonth.netBalance) lowestBalanceMonth = pt;
+    if (pt.simulatedNetBalance < simulatedLowestBalanceMonth.simulatedNetBalance) {
+      simulatedLowestBalanceMonth = pt;
+    }
+    if (pt.belowReserveFloor) monthsBelowReserveCount += 1;
+    if (pt.simulatedBelowReserveFloor) simulatedMonthsBelowReserveCount += 1;
   }
 
   const accumulatedMonthlyImpact = round2(
     months.reduce((sum, pt) => sum + pt.deltaSafeToSpend, 0)
   );
-  const averageMonthlyImpact = round2(accumulatedMonthlyImpact / 12);
+  const averageMonthlyImpact = round2(
+    accumulatedMonthlyImpact / Math.max(1, months.length)
+  );
   const lastMonth = months[months.length - 1];
   const totalTwelveMonthDelta = lastMonth ? lastMonth.deltaNetBalance : 0;
 
+  const healthScore = computeHealthScore(months, false, minReserveTarget);
+  const simulatedHealthScore = computeHealthScore(months, true, minReserveTarget);
+
   return {
     months,
+    horizonMonths,
     estimatedMonthlyIncome,
     incomeSource,
+    historicalVariableMonthly,
+    appliedVariableMonthly,
+    variableSpendMode,
+    minReserveTarget,
     startingBalance,
     baselineSubscriptionsMonthly: round2(subsMonthly),
     peakInvoiceMonth,
     simulatedPeakInvoiceMonth,
     worstSafeToSpendMonth,
     simulatedWorstSafeToSpendMonth,
+    lowestBalanceMonth,
+    simulatedLowestBalanceMonth,
+    monthsBelowReserveCount,
+    simulatedMonthsBelowReserveCount,
+    healthScore,
+    simulatedHealthScore,
     accumulatedMonthlyImpact,
     averageMonthlyImpact,
     totalTwelveMonthDelta,
@@ -521,12 +774,88 @@ export function buildTwelveMonthProjection(
 }
 
 /**
+ * Avalia se uma nova compra (à vista ou parcelada) cabe no orçamento considerando
+ * a projeção atual, reserva mínima e o melhor cartão disponível para o valor.
+ */
+export function evaluatePurchaseAffordability(params: {
+  totalAmount: number;
+  installments: number;
+  startMonthOffset: number;
+  baseInput: TwelveMonthProjectionInput;
+  cards?: CreditCardSummary[];
+}): PurchaseAffordabilityResult {
+  const safeAmount = Math.max(0, round2(params.totalAmount));
+  const safeInst = Math.max(1, Math.min(36, Math.round(params.installments || 1)));
+  const parcelAmount = round2(safeAmount / safeInst);
+
+  const testScenario: WhatIfScenario = {
+    id: "__affordability_probe__",
+    enabled: true,
+    type: "new_installment_purchase",
+    title: "Compra simulada",
+    totalAmount: safeAmount,
+    installments: safeInst,
+    startMonthOffset: Math.max(0, Math.round(params.startMonthOffset || 0)),
+  };
+
+  const sim = buildTwelveMonthProjection({
+    ...params.baseInput,
+    scenarios: [...(params.baseInput.scenarios || []), testScenario],
+  });
+
+  const worstMonth = sim.simulatedWorstSafeToSpendMonth;
+  const lowestBalance = sim.simulatedLowestBalanceMonth;
+  const reserve = sim.minReserveTarget;
+
+  const cardRec = recommendBestCardToday(params.cards || [], params.baseInput.referenceDate, safeAmount);
+
+  let verdict: AffordabilityVerdict = "comfortable";
+  let label = "Cabe com folga";
+  let explanation = `Parcela de R$ ${formatBRLAmount(parcelAmount)} mantém todos os meses no azul e acima da reserva mínima.`;
+
+  if (lowestBalance.simulatedNetBalance < 0 || worstMonth.simulatedSafeToSpend < -250) {
+    verdict = "deficit";
+    label = "Vai faltar saldo";
+    explanation = `Em ${worstMonth.fullLabel}, sua sobra cairia para R$ ${formatBRLAmount(worstMonth.simulatedSafeToSpend)} e o menor saldo acumulado seria R$ ${formatBRLAmount(lowestBalance.simulatedNetBalance)}.`;
+  } else if (
+    (reserve > 0 && lowestBalance.simulatedNetBalance < reserve) ||
+    worstMonth.simulatedSafeToSpend < 0
+  ) {
+    verdict = "tight";
+    label = "Fica apertado";
+    explanation =
+      reserve > 0 && lowestBalance.simulatedNetBalance < reserve
+        ? `Rompe sua reserva mínima de R$ ${formatBRLAmount(reserve)} em ${lowestBalance.fullLabel} (saldo de R$ ${formatBRLAmount(lowestBalance.simulatedNetBalance)}).`
+        : `Em ${worstMonth.fullLabel}, a sobra mensal fica negativa (R$ ${formatBRLAmount(worstMonth.simulatedSafeToSpend)}), exigindo uso do saldo em conta.`;
+  } else if (
+    worstMonth.simulatedIncome > 0 &&
+    worstMonth.simulatedSafeToSpend / worstMonth.simulatedIncome < 0.12
+  ) {
+    verdict = "caution";
+    label = "Cabe com atenção";
+    explanation = `Cabe no orçamento, mas deixa margem menor que 12% em ${worstMonth.fullLabel} (sobra de R$ ${formatBRLAmount(worstMonth.simulatedSafeToSpend)}).`;
+  }
+
+  return {
+    verdict,
+    label,
+    explanation,
+    parcelAmount,
+    worstMonthLabel: worstMonth.fullLabel,
+    worstMonthSafeAfter: worstMonth.simulatedSafeToSpend,
+    lowestBalanceAfter: lowestBalance.simulatedNetBalance,
+    recommendedCard: cardRec.bestCard,
+  };
+}
+
+/**
  * Avalia os cartões de crédito e recomenda qual passar hoje com base nos dias
- * até o fechamento/vencimento da fatura e no limite disponível.
+ * até o fechamento/vencimento da fatura e no limite disponível (opcionalmente validando um valor de compra).
  */
 export function recommendBestCardToday(
   cards: CreditCardSummary[],
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  purchaseAmount?: number
 ): CardRecommendationResult {
   if (!cards || cards.length === 0) {
     return {
@@ -535,6 +864,11 @@ export function recommendBestCardToday(
       summaryReason: "Nenhum cartão cadastrado para comparar no momento.",
     };
   }
+
+  const targetPurchase =
+    typeof purchaseAmount === "number" && Number.isFinite(purchaseAmount) && purchaseAmount > 0
+      ? round2(purchaseAmount)
+      : 0;
 
   const todayUtc = Date.UTC(
     referenceDate.getFullYear(),
@@ -567,17 +901,16 @@ export function recommendBestCardToday(
     const availableLimit = Math.max(0, round2(limit - spent));
     const utilizationPct =
       limit > 0 ? Math.min(100, Math.round((spent / limit) * 100)) : 100;
+    const fitsPurchase = targetPurchase > 0 ? availableLimit >= targetPurchase : availableLimit > 0;
 
-    // Prioriza maior prazo até o vencimento e fechamento, desde que haja limite livre
-    const score =
-      availableLimit <= 0
-        ? -1000 + daysUntilDue
-        : round2(
-            daysUntilDue * 10 +
-              daysUntilClosing * 2 +
-              (100 - utilizationPct) * 0.15 +
-              Math.min(availableLimit / 1000, 10) * 0.1
-          );
+    const score = !fitsPurchase
+      ? -1000 + daysUntilDue + Math.min(availableLimit / 1000, 10)
+      : round2(
+          daysUntilDue * 10 +
+            daysUntilClosing * 2 +
+            (100 - utilizationPct) * 0.15 +
+            Math.min(availableLimit / 1000, 10) * 0.1
+        );
 
     return {
       card,
@@ -593,6 +926,7 @@ export function recommendBestCardToday(
       limit,
       spent,
       utilizationPct,
+      fitsPurchase,
       score,
       isRecommended: false,
       badge: "",
@@ -605,7 +939,7 @@ export function recommendBestCardToday(
   const ranking = evaluated.map((item, idx) => {
     const dueFormatted = formatDayMonthPt(item.dueDate);
     const closingFormatted = formatDayMonthPt(item.closingDate);
-    const isTop = idx === 0 && item.availableLimit > 0;
+    const isTop = idx === 0 && item.fitsPurchase;
     const dueDaysLabel = item.daysUntilDue === 1 ? "1 dia" : `${item.daysUntilDue} dias`;
     const closingDaysLabel =
       item.daysUntilClosing === 1 ? "1 dia" : `${item.daysUntilClosing} dias`;
@@ -613,9 +947,12 @@ export function recommendBestCardToday(
     let badge = `#${idx + 1}`;
     let reason = "";
 
-    if (item.availableLimit <= 0) {
-      badge = "Sem limite";
-      reason = `Limite comprometido neste ciclo (fecha em ${closingFormatted}).`;
+    if (!item.fitsPurchase) {
+      badge = targetPurchase > 0 ? "Limite insuficiente" : "Sem limite";
+      reason =
+        targetPurchase > 0
+          ? `Limite livre de R$ ${formatBRLAmount(item.availableLimit)} não cobre R$ ${formatBRLAmount(targetPurchase)}.`
+          : `Limite comprometido neste ciclo (fecha em ${closingFormatted}).`;
     } else if (isTop) {
       badge =
         item.daysUntilClosing >= 22
@@ -640,8 +977,10 @@ export function recommendBestCardToday(
 
   const bestCard = ranking.find((r) => r.isRecommended) || ranking[0] || null;
   const summaryReason = bestCard
-    ? bestCard.availableLimit > 0
+    ? bestCard.fitsPurchase
       ? `Passe no ${bestCard.cardName}: ${bestCard.reason}`
+      : targetPurchase > 0
+      ? `Nenhum cartão possui R$ ${formatBRLAmount(targetPurchase)} de limite disponível neste ciclo.`
       : "Todos os cartões estão com o limite comprometido no ciclo atual."
     : "Nenhum cartão disponível.";
 

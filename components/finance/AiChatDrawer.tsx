@@ -51,14 +51,6 @@ export type ProposedAction =
       };
     }
   | {
-      type: "contribute_goal";
-      label: string;
-      payload: {
-        goalTitle: string;
-        amount: number;
-      };
-    }
-  | {
       type: "settle_split";
       label: string;
       payload: {
@@ -70,6 +62,16 @@ export interface AiChatContext {
   totalBalance?: number;
   monthlySpending?: number;
   safeToSpend?: number;
+  expectedMonthlyIncome?: number;
+  expectedIncomes?: Array<{
+    id?: string;
+    title: string;
+    category?: string;
+    amount: number;
+    recurrence?: string;
+    dayOfMonth?: number;
+    isActive?: boolean;
+  }>;
   accounts?: Array<{
     id?: string;
     name: string;
@@ -99,13 +101,6 @@ export interface AiChatContext {
     name: string;
     pixKey?: string;
     phone?: string;
-  }>;
-  goals?: Array<{
-    id?: string;
-    title: string;
-    current_amount: number;
-    target_amount: number;
-    deadline?: string | null;
   }>;
 }
 
@@ -169,7 +164,7 @@ type SpeechRecognitionConstructor = new () => SpeechRecognitionInstance;
 
 const SUGGESTIONS = [
   "Quanto posso gastar hoje?",
-  "Como estão minhas metas?",
+  "Qual meu saldo disponível?",
   "Registrar um gasto",
   "Onde estou gastando mais?",
 ];
@@ -213,7 +208,7 @@ export function AiChatDrawer({
       id: "welcome",
       role: "assistant",
       content:
-        "Oi! Eu sou o **Cofrinho**, seu assistente financeiro. Posso analisar comprovantes por foto, ouvir comandos de voz e executar lançamentos, aportes ou quitações para você.",
+        "Oi! Eu sou o **Cofrinho**, seu assistente financeiro. Posso analisar comprovantes por foto, ouvir comandos de voz e executar lançamentos ou quitações para você.",
     },
   ]);
   const [input, setInput] = useState("");
@@ -532,10 +527,7 @@ export function AiChatDrawer({
 
     let ActionIcon = Receipt;
     let actionTypeTag = "Lançamento";
-    if (action.type === "contribute_goal") {
-      ActionIcon = PiggyBank;
-      actionTypeTag = "Cofrinho";
-    } else if (action.type === "settle_split") {
+    if (action.type === "settle_split") {
       ActionIcon = Users;
       actionTypeTag = "Quitar Rateio";
     }
@@ -599,17 +591,6 @@ export function AiChatDrawer({
                     Dividir com: {action.payload.splitPersonNames.join(", ")}
                   </span>
                 )}
-            </>
-          )}
-
-          {action.type === "contribute_goal" && (
-            <>
-              <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 font-medium text-white">
-                {formatBRL(action.payload.amount)}
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10">
-                Meta: {action.payload.goalTitle}
-              </span>
             </>
           )}
 

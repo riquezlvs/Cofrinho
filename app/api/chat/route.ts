@@ -120,28 +120,6 @@ function normalizeAction(raw: unknown): ProposedAction | undefined {
     };
   }
 
-  if (type === "contribute_goal") {
-    const goalTitle =
-      typeof payload.goalTitle === "string" ? payload.goalTitle.trim() : "";
-    const amount = Number(payload.amount);
-    if (!goalTitle || !Number.isFinite(amount) || amount <= 0) {
-      return undefined;
-    }
-    const label =
-      typeof candidate.label === "string" && candidate.label.trim()
-        ? candidate.label.trim()
-        : `Guardar R$ ${amount.toFixed(2)} em ${goalTitle}`;
-
-    return {
-      type: "contribute_goal",
-      label,
-      payload: {
-        goalTitle,
-        amount: Number(amount.toFixed(2)),
-      },
-    };
-  }
-
   if (type === "settle_split") {
     const personName =
       typeof payload.personName === "string" ? payload.personName.trim() : "";
@@ -197,12 +175,8 @@ async function loadUserFinancialEnrichment(
   supabase: Awaited<ReturnType<typeof requireAuth>>["supabase"],
   userId: string
 ) {
-  const [goalsRes, accountsRes, cardsRes, categoriesRes, peopleRes] =
+  const [accountsRes, cardsRes, categoriesRes, peopleRes] =
     await Promise.all([
-      supabase
-        .from("goals")
-        .select("id, title, current_amount, target_amount, deadline")
-        .eq("user_id", userId),
       supabase
         .from("accounts")
         .select("id, name, type, balance, is_isolated")
@@ -222,13 +196,6 @@ async function loadUserFinancialEnrichment(
     ]);
 
   return {
-    goals: (goalsRes.data ?? []).map((g) => ({
-      id: g.id,
-      title: g.title,
-      current_amount: Number(g.current_amount),
-      target_amount: Number(g.target_amount),
-      deadline: g.deadline,
-    })),
     accounts: (accountsRes.data ?? []).map((a) => ({
       id: a.id,
       name: a.name,
@@ -345,20 +312,8 @@ export async function POST(req: Request) {
     const cleanedImageBase64 = body.imageBase64 ?? "";
     const hasImage = cleanedImageBase64.length > 0;
 
-    const { goals, accounts, creditCards, categories, people } =
+    const { accounts, creditCards, categories, people } =
       await loadUserFinancialEnrichment(supabase, user.id);
-
-    const goalsSummary =
-      goals.length > 0
-        ? goals
-            .map(
-              (g) =>
-                `- ${g.title}: R$ ${Number(g.current_amount).toFixed(2)} / R$ ${Number(
-                  g.target_amount
-                ).toFixed(2)}`
-            )
-            .join("\n")
-        : "Nenhuma meta cadastrada ainda.";
 
     const accountsSummary =
       accounts.length > 0
@@ -432,8 +387,6 @@ ${accountsSummary}
 ${cardsSummary}
 - Categorias disponíveis: ${categoriesSummary}
 - Pessoas/Contatos para rateio: ${peopleSummary}
-- Metas (Cofrinhos):
-${goalsSummary}
 
 Leitura de Comprovantes e Notas Fiscais (Visão Multimodal):
 - Se o usuário enviar uma imagem de comprovante, cupom fiscal, nota fiscal ou transferência Pix, extraia estabelecimento/descrição, valor total, data (ou use ${todayYMD} se não estiver legível), forma de pagamento provável e categoria mais adequada.
@@ -441,11 +394,10 @@ Leitura de Comprovantes e Notas Fiscais (Visão Multimodal):
 Execução de Ações Financeiras:
 - Quando (e SOMENTE quando) o usuário pedir para:
   1. Registrar um gasto ou receita (inclusive com parcelamento ou divisão/rateio com amigos, ou ao enviar um comprovante para registrar),
-  2. Contribuir / guardar dinheiro em um cofrinho/meta,
-  3. Quitar a dívida/rateio de uma pessoa,
+  2. Quitar a dívida/rateio de uma pessoa,
   explique brevemente o que vai fazer no texto e inclua NO FINAL da resposta um único bloco JSON delimitado exatamente por \`\`\`cofrinho_action ... \`\`\`.
 - Nunca mencione o bloco JSON nem termos técnicos como "cofrinho_action" ou "JSON" no texto visível ao usuário.
-- Use preferencialmente os nomes exatos listados acima para categoria, conta, cartão, pessoa e meta.
+- Use preferencialmente os nomes exatos listados acima para categoria, conta, cartão e pessoa.
 - Para compras parceladas, \`amount\` deve ser o VALOR TOTAL da compra e \`installmentTotal\` o número de parcelas.
 
 Formatos válidos do bloco \`\`\`cofrinho_action\`\`\`:
@@ -473,19 +425,7 @@ Valores aceitos para \`txType\`: "expense" | "income".
 Valores aceitos para \`paymentMethod\`: "credit" | "pix" | "debit" | "vr" | "va" | "cash".
 Omita campos opcionais não aplicáveis (ex.: \`splitPersonNames\` se não houver divisão, \`installmentTotal\` se for à vista).
 
-2) Contribuir em cofrinho/meta:
-\`\`\`cofrinho_action
-{
-  "type": "contribute_goal",
-  "label": "Resumo curto (ex: Guardar R$ 200,00 em Reserva)",
-  "payload": {
-    "goalTitle": "Título da meta",
-    "amount": 200.00
-  }
-}
-\`\`\`
-
-3) Quitar dívida de pessoa:
+2) Quitar dívida de pessoa:
 \`\`\`cofrinho_action
 {
   "type": "settle_split",
@@ -500,8 +440,7 @@ Omita campos opcionais não aplicáveis (ex.: \`splitPersonNames\` se não houve
     if (!apiKey) {
       return NextResponse.json({
         reply:
-          "Olá! Eu sou o **Cofrinho**, seu assistente financeiro. Para ativar minhas respostas com IA, leitura de comprovantes e execução automática de ações, adicione a variável `GEMINI_API_KEY` no arquivo `.env` do projeto.\n\nPor enquanto, já consigo ver suas metas:\n" +
-          goalsSummary,
+          "Olá! Eu sou o **Cofrinho**, seu assistente financeiro. Para ativar minhas respostas com IA, leitura de comprovantes e execução automática de ações, adicione a variável `GEMINI_API_KEY` no arquivo `.env` do projeto.",
       });
     }
 

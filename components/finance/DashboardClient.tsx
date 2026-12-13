@@ -20,22 +20,25 @@ import { TimeMachineScreen } from "@/components/finance/TimeMachineScreen";
 import { EventsModeScreen } from "@/components/finance/EventsModeScreen";
 import { CofrinhoWrappedScreen } from "@/components/finance/CofrinhoWrappedScreen";
 import { PredictiveAlertsCenter } from "@/components/finance/PredictiveAlertsCenter";
-import { GoalsScreen } from "@/components/finance/GoalsScreen";
-import { BottomSheetModal } from "@/components/ui/BottomSheetModal";
 import { computePredictiveAlerts } from "@/lib/wrappedAndAlerts";
 import { sortCardsWithDefaultFirst } from "@/lib/cards";
+import {
+  computeEffectiveMonthlyIncome,
+  getExpectedIncomeForMonth,
+} from "@/lib/expectedIncomes";
 import {
   DashboardData,
   CreditCardSummary,
   AccountSummary,
   SubscriptionSummary,
   SubscriptionItem,
+  ExpectedIncome,
   ExtratoTransaction,
   ExtratoCategory,
   Person,
   PersonDebt,
 } from "@/types/finance";
-import { Clock, PiggyBank, Plane, Sparkles } from "lucide-react";
+import { Clock, Plane, Sparkles } from "lucide-react";
 
 export interface DashboardClientProps {
   initialData: DashboardData;
@@ -51,7 +54,6 @@ export interface DashboardClientProps {
   onAskCofrinho?: () => void;
   onOpenMascot?: () => void;
   onSelectTransaction?: (txId: string) => void;
-  onOpenGoals?: () => void;
   onOpenProfile?: () => void;
   userAvatarUrl?: string | null;
 }
@@ -70,7 +72,6 @@ export function DashboardClient({
   onAskCofrinho,
   onOpenMascot,
   onSelectTransaction,
-  onOpenGoals,
   onOpenProfile,
   userAvatarUrl: externalAvatarUrl,
 }: DashboardClientProps) {
@@ -86,6 +87,14 @@ export function DashboardClient({
     setPrevInitialCards(initialData.creditCards);
     setCards(sortCardsWithDefaultFirst(initialData.creditCards || []));
   }
+  const [prevInitialIncomes, setPrevInitialIncomes] = useState(initialData.expectedIncomes);
+  const [expectedIncomes, setExpectedIncomes] = useState<ExpectedIncome[]>(
+    initialData.expectedIncomes || []
+  );
+  if (initialData.expectedIncomes !== prevInitialIncomes) {
+    setPrevInitialIncomes(initialData.expectedIncomes);
+    setExpectedIncomes(initialData.expectedIncomes || []);
+  }
   const [extraAccounts, setExtraAccounts] = useState<AccountSummary[]>([]);
   const [isAccountsDetailsOpen, setIsAccountsDetailsOpen] = useState(false);
   const [isSubscriptionsDetailsOpen, setIsSubscriptionsDetailsOpen] = useState(false);
@@ -96,7 +105,6 @@ export function DashboardClient({
   const [isEventsOpen, setIsEventsOpen] = useState(false);
   const [isWrappedOpen, setIsWrappedOpen] = useState(false);
   const [isAlertsOpen, setIsAlertsOpen] = useState(false);
-  const [isLocalGoalsOpen, setIsLocalGoalsOpen] = useState(false);
   const [extraPeople, setExtraPeople] = useState<Person[]>([]);
   const [updatedPeopleById, setUpdatedPeopleById] = useState<Record<string, Person>>({});
   const [deletedPersonIds, setDeletedPersonIds] = useState<Set<string>>(() => new Set());
@@ -159,25 +167,40 @@ export function DashboardClient({
       .map((d) => (settledDebtIds.has(d.id) ? { ...d, isPaid: true } : d));
   }, [initialPersonDebts, extraPersonDebts, deletedDebtIds, deletedPersonIds, settledDebtIds]);
 
+  const effectiveCashFlow = useMemo(() => {
+    const now = new Date();
+    const currKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const expectedTotal = getExpectedIncomeForMonth(expectedIncomes, currKey).total;
+    const realizedIncome = Number(initialData.cashFlow?.income || 0);
+    const { pendingExpected } = computeEffectiveMonthlyIncome(realizedIncome, expectedTotal);
+    return {
+      ...initialData.cashFlow,
+      expectedIncome: expectedTotal,
+      pendingExpectedIncome: pendingExpected,
+    };
+  }, [initialData.cashFlow, expectedIncomes]);
+
+  const effectiveDashboardData = useMemo<DashboardData>(
+    () => ({
+      ...initialData,
+      expectedIncomes,
+      expectedMonthlyIncome: effectiveCashFlow.expectedIncome,
+      cashFlow: effectiveCashFlow,
+    }),
+    [initialData, expectedIncomes, effectiveCashFlow]
+  );
+
   const predictiveAlerts = useMemo(
     () =>
       computePredictiveAlerts(
-        initialData,
+        effectiveDashboardData,
         transactionsWithSettledSplits,
         peopleList,
         new Date(),
         personDebtsList
       ),
-    [initialData, transactionsWithSettledSplits, peopleList, personDebtsList]
+    [effectiveDashboardData, transactionsWithSettledSplits, peopleList, personDebtsList]
   );
-
-  const handleOpenGoals = () => {
-    if (onOpenGoals) {
-      onOpenGoals();
-    } else {
-      setIsLocalGoalsOpen(true);
-    }
-  };
 
   const userName = initialData.userName || "João";
 
@@ -432,14 +455,6 @@ export function DashboardClient({
                   <Sparkles className="w-3.5 h-3.5 text-[#ccff00]" />
                   Wrapped
                 </button>
-                <button
-                  type="button"
-                  onClick={handleOpenGoals}
-                  className="liquid-glass-pill liquid-glass-interactive shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white cursor-pointer min-h-[38px]"
-                >
-                  <PiggyBank className="w-3.5 h-3.5 text-emerald-300" />
-                  Cofrinhos
-                </button>
               </div>
             </section>
 
@@ -475,7 +490,7 @@ export function DashboardClient({
               allTransactions={transactionsWithSettledSplits}
               totalMonthSpent={initialData.monthOverview.totalSpent}
               topCategoryName={initialData.monthOverview.topCategoryName}
-              cashFlow={initialData.cashFlow}
+              cashFlow={effectiveCashFlow}
               installments={initialData.installments}
               onWidgetClick={handleWidgetClick}
               onAddWidgets={handleAddWidgets}
@@ -701,7 +716,7 @@ export function DashboardClient({
         }}
       />
 
-      {/* Máquina do Tempo Financeira ("E se..." + Melhor Cartão) */}
+      {/* Máquina do Tempo Financeira (Projeção, Rendas Previstas, E se... + Melhor Cartão) */}
       <TimeMachineScreen
         isOpen={isTimeMachineOpen}
         onClose={() => setIsTimeMachineOpen(false)}
@@ -709,8 +724,14 @@ export function DashboardClient({
         cards={cards}
         subscriptions={subscriptionsState}
         allTransactions={transactionsWithSettledSplits}
+        personDebts={personDebtsList}
+        expectedIncomes={expectedIncomes}
+        onExpectedIncomesChange={(nextIncomes) => {
+          setExpectedIncomes(nextIncomes);
+          router.refresh();
+        }}
         totalAccountsBalance={totalAccountsBalance}
-        monthlyIncome={initialData.cashFlow?.income}
+        monthlyIncome={effectiveCashFlow.income}
         isPrivacyHidden={isPrivacyHidden}
         onTogglePrivacy={handleTogglePrivacy}
       />
@@ -729,7 +750,7 @@ export function DashboardClient({
       <CofrinhoWrappedScreen
         isOpen={isWrappedOpen}
         onClose={() => setIsWrappedOpen(false)}
-        dashboardData={initialData}
+        dashboardData={effectiveDashboardData}
         allTransactions={transactionsWithSettledSplits}
         isPrivacyHidden={isPrivacyHidden}
       />
@@ -740,22 +761,12 @@ export function DashboardClient({
         onClose={() => setIsAlertsOpen(false)}
         alerts={predictiveAlerts}
         isPrivacyHidden={isPrivacyHidden}
+        onTogglePrivacy={handleTogglePrivacy}
         onOpenWrapped={() => {
           setIsAlertsOpen(false);
           setIsWrappedOpen(true);
         }}
       />
-
-      {/* Fallback de Metas quando DashboardClient é usado fora do CofrinhoAppShell */}
-      {!onOpenGoals && (
-        <BottomSheetModal
-          isOpen={isLocalGoalsOpen}
-          onClose={() => setIsLocalGoalsOpen(false)}
-          ariaLabel="Metas e Cofrinhos"
-        >
-          <GoalsScreen initialGoals={[]} onClose={() => setIsLocalGoalsOpen(false)} />
-        </BottomSheetModal>
-      )}
     </>
   );
 

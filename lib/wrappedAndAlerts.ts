@@ -257,8 +257,12 @@ export function computeMonthlyWrapped(
   const summedIncome = Number(
     currentMonthIncomes.reduce((sum, tx) => sum + Number(tx.amount || 0), 0).toFixed(2)
   );
-  const monthlyIncome =
+  const realizedOrCashFlowIncome =
     summedIncome > 0 ? summedIncome : Number(dashboardData.cashFlow?.income || 0);
+  const expectedMonthlyIncome = Number(
+    dashboardData.cashFlow?.expectedIncome || dashboardData.expectedMonthlyIncome || 0
+  );
+  const monthlyIncome = Math.max(realizedOrCashFlowIncome, expectedMonthlyIncome);
 
   const totalSaved = Number((monthlyIncome - currentMonthSpent).toFixed(2));
   const savingsRate =
@@ -614,7 +618,10 @@ export function computePredictiveAlerts(
       ? currentMonthSpentFromTxs
       : Number(dashboardData.monthOverview?.totalSpent || dashboardData.cashFlow?.expense || 0);
 
-  const monthlyIncome = Number(dashboardData.cashFlow?.income || 0);
+  const monthlyIncome = Math.max(
+    Number(dashboardData.cashFlow?.income || 0),
+    Number(dashboardData.cashFlow?.expectedIncome || dashboardData.expectedMonthlyIncome || 0)
+  );
   const limitPlanned = Number(dashboardData.monthOverview?.limitPlanned || 0);
   const ceiling =
     limitPlanned > 0 && monthlyIncome > 0

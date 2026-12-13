@@ -514,13 +514,28 @@ export function FluxoDeCaixaClient({
 
           {/* Legenda com Marcadores Verde e Vermelho */}
           <div className="flex flex-col gap-1 pt-2">
-            <div className="flex items-center gap-2 text-xs sm:text-sm text-zinc-300">
+            <div className="flex items-center gap-2 text-xs sm:text-sm text-zinc-300 flex-wrap">
               <span className="w-2 h-2 rounded-full bg-[#ccff00] shadow-[0_0_6px_rgba(204,255,0,0.6)]" />
-              <span>Entradas R$ {formatCurrency(displayValues.income)}</span>
+              <span className={isPrivacyHidden ? "balance-blur" : ""}>
+                Entradas R$ {formatCurrency(displayValues.income)}
+              </span>
+              {activePeriod === "mes" &&
+                !currentPoint &&
+                (initialExtratoData.expectedMonthlyIncome || 0) > 0 && (
+                  <span
+                    className={`text-[11px] font-semibold text-[#ccff00] bg-[#ccff00]/10 border border-[#ccff00]/25 px-2 py-0.5 rounded-full ${
+                      isPrivacyHidden ? "balance-blur" : ""
+                    }`}
+                  >
+                    Previsto R$ {formatCurrency(initialExtratoData.expectedMonthlyIncome || 0)}
+                  </span>
+                )}
             </div>
             <div className="flex items-center gap-2 text-xs sm:text-sm text-zinc-300">
               <span className="w-2 h-2 rounded-full bg-[#ff5252] shadow-[0_0_6px_rgba(255,82,82,0.6)]" />
-              <span>Saídas R$ {formatCurrency(displayValues.expense)}</span>
+              <span className={isPrivacyHidden ? "balance-blur" : ""}>
+                Saídas R$ {formatCurrency(displayValues.expense)}
+              </span>
             </div>
           </div>
 

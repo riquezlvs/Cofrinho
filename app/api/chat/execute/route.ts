@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { AuthError, requireAuth } from "@/lib/auth/session";
 import { createTransaction, settlePersonSplits } from "@/lib/finance";
-import { contributeToGoal } from "@/app/actions/goals";
 import { checkRateLimit, penalizeIp } from "@/lib/security/rateLimit";
 import {
   chatExecuteSchema,
@@ -281,60 +280,6 @@ export async function POST(req: Request) {
         message: `${
           txType === "income" ? "Receita" : "Gasto"
         } "${description}" de ${formatBRL(amount)}${instSuffix}${splitSuffix} registrado!`,
-      });
-    }
-
-    if (action.type === "contribute_goal") {
-      const { goalTitle, amount } = action.payload;
-      const numericAmount = Number(amount);
-
-      const { data: goals, error: goalsErr } = await supabase
-        .from("goals")
-        .select("id, title, current_amount, target_amount")
-        .eq("user_id", userId);
-
-      if (goalsErr) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "Erro ao consultar metas.",
-            error: "Não foi possível consultar suas metas.",
-          },
-          { status: 500 }
-        );
-      }
-
-      const matchedGoal = findBestMatch(goals ?? [], goalTitle, (g) => g.title);
-      if (!matchedGoal) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "Meta não encontrada.",
-            error: `Nenhuma meta encontrada com o nome "${goalTitle}".`,
-          },
-          { status: 404 }
-        );
-      }
-
-      const res = await contributeToGoal(matchedGoal.id, numericAmount);
-      if (!res.success || !res.goal) {
-        return NextResponse.json(
-          {
-            success: false,
-            message: "Erro ao atualizar meta.",
-            error: res.error ?? "Não foi possível contribuir na meta.",
-          },
-          { status: 500 }
-        );
-      }
-
-      revalidatePath("/", "layout");
-
-      return NextResponse.json({
-        success: true,
-        message: `Aporte de ${formatBRL(numericAmount)} realizado na meta "${
-          matchedGoal.title
-        }"! Saldo atual: ${formatBRL(res.goal.current_amount)}.`,
       });
     }
 

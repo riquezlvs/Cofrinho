@@ -7,10 +7,8 @@ import { ExtratoClient } from "@/components/finance/ExtratoClient";
 import { FluxoDeCaixaClient } from "@/components/finance/FluxoDeCaixaClient";
 import { FloatingCofrinhoDock } from "@/components/finance/FloatingCofrinhoDock";
 import { AiChatDrawer } from "@/components/finance/AiChatDrawer";
-import { GoalsScreen } from "@/components/finance/GoalsScreen";
 import { SettingsSecurityScreen } from "@/components/finance/SettingsSecurityScreen";
 import { BottomSheetModal } from "@/components/ui/BottomSheetModal";
-import { getGoals, Goal } from "@/app/actions/goals";
 import { DashboardData, ExtratoData } from "@/types/finance";
 
 export interface CofrinhoAppShellProps {
@@ -31,13 +29,10 @@ export function CofrinhoAppShell({
   const [isExtratoOverlayOpen, setIsExtratoOverlayOpen] = useState(false);
   const [isAiChatOpen, setIsAiChatOpen] = useState(false);
   const [initialChatPrompt, setInitialChatPrompt] = useState<string | undefined>(undefined);
-  const [isGoalsOpen, setIsGoalsOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [customAvatarUrl, setCustomAvatarUrl] = useState<string | null | undefined>(
     initialDashboardData.userAvatarUrl
   );
-  const [goals, setGoals] = useState<Goal[]>([]);
-  const [goalsVersion, setGoalsVersion] = useState(0);
   const [txDetailRequest, setTxDetailRequest] = useState<{
     txId: string;
     nonce: number;
@@ -47,34 +42,7 @@ export function CofrinhoAppShell({
     period?: "invoice";
     nonce: number;
   } | null>(null);
-
-  const refreshGoals = () => {
-    getGoals()
-      .then((data) => {
-        setGoals(data);
-        setGoalsVersion((v) => v + 1);
-      })
-      .catch(() => {
-        // Silencioso caso usuário não esteja autenticado
-      });
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    getGoals()
-      .then((data) => {
-        if (!cancelled) {
-          setGoals(data);
-          setGoalsVersion((v) => v + 1);
-        }
-      })
-      .catch(() => {
-        // Silencioso caso usuário não esteja autenticado
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const [newTxRequestNonce, setNewTxRequestNonce] = useState<number | null>(null);
 
   const handleOpenTransactionDetail = (txId: string) => {
     setTxDetailRequest({ txId, nonce: Date.now() });
@@ -261,7 +229,6 @@ export function CofrinhoAppShell({
             onSelectTransaction={handleOpenTransactionDetail}
             onAskCofrinho={() => openAiChat()}
             onOpenMascot={() => openAiChat()}
-            onOpenGoals={() => setIsGoalsOpen(true)}
             onOpenProfile={() => setIsSettingsOpen(true)}
             userAvatarUrl={customAvatarUrl}
           />
@@ -286,6 +253,7 @@ export function CofrinhoAppShell({
             onOverlayChange={setIsExtratoOverlayOpen}
             externalTxOpenRequest={txDetailRequest}
             externalFilterRequest={extratoFilterRequest}
+            externalNewTxRequest={newTxRequestNonce}
           />
         </div>
 
@@ -316,6 +284,7 @@ export function CofrinhoAppShell({
         onTransfer={() => handleSwitchTab("extrato")}
         onAskCofrinho={(prompt) => openAiChat(prompt)}
         onOpenMascot={() => openAiChat()}
+        onAddTransaction={() => setNewTxRequestNonce(Date.now())}
       />
 
       {/* Chat IA Cofrinho */}
@@ -330,32 +299,14 @@ export function CofrinhoAppShell({
           totalBalance: initialDashboardData.totalAccountsBalance,
           monthlySpending: initialDashboardData.monthOverview.totalSpent,
           safeToSpend: initialDashboardData.safeToSpend.amount,
+          expectedMonthlyIncome: initialDashboardData.expectedMonthlyIncome,
+          expectedIncomes: initialDashboardData.expectedIncomes,
           accounts: initialDashboardData.accounts,
           creditCards: initialDashboardData.creditCards,
           categories: initialExtratoData.categories || [],
           people: initialExtratoData.people || [],
-          goals,
         }}
       />
-
-      {/* Modal de Metas */}
-      <BottomSheetModal
-        isOpen={isGoalsOpen}
-        onClose={() => {
-          setIsGoalsOpen(false);
-          refreshGoals();
-        }}
-        ariaLabel="Metas e Cofrinhos"
-      >
-        <GoalsScreen
-          key={goalsVersion}
-          initialGoals={goals}
-          onClose={() => {
-            setIsGoalsOpen(false);
-            refreshGoals();
-          }}
-        />
-      </BottomSheetModal>
 
       {/* Modal de Configurações e Segurança */}
       <BottomSheetModal

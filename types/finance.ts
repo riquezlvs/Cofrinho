@@ -84,6 +84,31 @@ export interface CashFlowSummary {
   income: number;
   expense: number;
   balance: number;
+  expectedIncome?: number;
+  pendingExpectedIncome?: number;
+}
+
+export type ExpectedIncomeCategory =
+  | "salary"
+  | "advance"
+  | "bonus"
+  | "freelance"
+  | "investment"
+  | "other";
+
+export type ExpectedIncomeRecurrence = "monthly" | "once" | "yearly";
+
+export interface ExpectedIncome {
+  id: string;
+  title: string;
+  category: ExpectedIncomeCategory;
+  amount: number;
+  recurrence: ExpectedIncomeRecurrence;
+  dayOfMonth: number;
+  targetMonth?: string; // YYYY-MM (para recurrence === "once")
+  monthOfYear?: number; // 1..12 (para recurrence === "yearly")
+  isActive: boolean;
+  notes?: string;
 }
 
 export interface InstallmentSummary {
@@ -220,6 +245,8 @@ export interface ExtratoData {
   creditCards?: ExtratoCreditCard[];
   people?: Person[];
   personDebts?: PersonDebt[];
+  expectedIncomes?: ExpectedIncome[];
+  expectedMonthlyIncome?: number;
 }
 
 export interface DashboardData {
@@ -230,6 +257,8 @@ export interface DashboardData {
   totalInvoices: number;
   creditCards: CreditCardSummary[];
   creditCard: CreditCardSummary;
+  expectedIncomes?: ExpectedIncome[];
+  expectedMonthlyIncome?: number;
   safeToSpend: {
     amount: number;
     dailyFree: number;

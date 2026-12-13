@@ -1,8 +1,7 @@
 "use client";
 
-import React, { useState, useSyncExternalStore } from "react";
+import React, { useMemo, useState, useSyncExternalStore } from "react";
 import {
-  AlertTriangle,
   Bell,
   BellRing,
   CheckCircle2,
@@ -13,7 +12,7 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import { BottomSheetModal } from "@/components/ui/BottomSheetModal";
+import { OverlayScreenShell } from "@/components/ui/OverlayScreenShell";
 import { AlertCategory, AlertSeverity, PredictiveAlert } from "@/lib/wrappedAndAlerts";
 
 export interface PredictiveAlertsCenterProps {
@@ -21,8 +20,11 @@ export interface PredictiveAlertsCenterProps {
   onClose: () => void;
   alerts: PredictiveAlert[];
   isPrivacyHidden: boolean;
+  onTogglePrivacy?: () => void;
   onOpenWrapped?: () => void;
 }
+
+type AlertFilter = "all" | "high" | "medium";
 
 const emptySubscribe = () => () => {};
 
@@ -40,44 +42,45 @@ function maskCurrencyInText(text: string, isPrivacyHidden: boolean): string {
 
 function getSeverityMeta(severity: AlertSeverity): {
   label: string;
-  badgeClass: string;
-  cardBorderClass: string;
+  dotClass: string;
+  labelClass: string;
 } {
   if (severity === "high") {
     return {
       label: "Urgente",
-      badgeClass: "bg-rose-500/20 text-[#fda4af] border border-rose-400/35",
-      cardBorderClass: "border-rose-500/30",
+      dotClass: "bg-rose-500",
+      labelClass: "text-rose-400",
     };
   }
   if (severity === "medium") {
     return {
       label: "Atenção",
-      badgeClass: "bg-amber-500/20 text-amber-300 border border-amber-400/35",
-      cardBorderClass: "border-amber-400/25",
+      dotClass: "bg-amber-400",
+      labelClass: "text-amber-400",
     };
   }
   return {
-    label: "Insight",
-    badgeClass: "bg-[#ccff00]/15 text-[#ccff00] border border-[#ccff00]/30",
-    cardBorderClass: "border-white/[0.12]",
+    label: "Informativo",
+    dotClass: "bg-zinc-600",
+    labelClass: "text-zinc-500",
   };
 }
 
 function getCategoryIcon(category: AlertCategory) {
+  const cls = "w-4 h-4 text-zinc-400 stroke-[1.75]";
   switch (category) {
     case "budget":
-      return <Flame className="w-4 h-4 text-amber-300" />;
+      return <Flame className={cls} />;
     case "card":
-      return <CreditCard className="w-4 h-4 text-rose-300" />;
+      return <CreditCard className={cls} />;
     case "subscription":
-      return <Repeat className="w-4 h-4 text-sky-300" />;
+      return <Repeat className={cls} />;
     case "split":
-      return <Users className="w-4 h-4 text-emerald-300" />;
+      return <Users className={cls} />;
     case "wrapped":
-      return <Sparkles className="w-4 h-4 text-[#ccff00]" />;
+      return <Sparkles className={cls} />;
     default:
-      return <Info className="w-4 h-4 text-zinc-300" />;
+      return <Info className={cls} />;
   }
 }
 
@@ -86,6 +89,7 @@ export function PredictiveAlertsCenter({
   onClose,
   alerts,
   isPrivacyHidden,
+  onTogglePrivacy,
   onOpenWrapped,
 }: PredictiveAlertsCenterProps) {
   const isClient = useSyncExternalStore(
@@ -94,6 +98,7 @@ export function PredictiveAlertsCenter({
     () => false
   );
 
+  const [activeFilter, setActiveFilter] = useState<AlertFilter>("all");
   const [permissionOverride, setPermissionOverride] = useState<
     NotificationPermission | "unsupported" | null
   >(null);
@@ -108,8 +113,20 @@ export function PredictiveAlertsCenter({
         : "unsupported"
       : "default");
 
-  const highCount = alerts.filter((a) => a.severity === "high").length;
-  const mediumCount = alerts.filter((a) => a.severity === "medium").length;
+  const highCount = useMemo(
+    () => alerts.filter((a) => a.severity === "high").length,
+    [alerts]
+  );
+  const mediumCount = useMemo(
+    () => alerts.filter((a) => a.severity === "medium").length,
+    [alerts]
+  );
+
+  const filteredAlerts = useMemo(() => {
+    if (activeFilter === "high") return alerts.filter((a) => a.severity === "high");
+    if (activeFilter === "medium") return alerts.filter((a) => a.severity === "medium");
+    return alerts;
+  }, [alerts, activeFilter]);
 
   const handleEnableNotifications = async () => {
     if (typeof window === "undefined" || !("Notification" in window)) {
@@ -166,25 +183,102 @@ export function PredictiveAlertsCenter({
   };
 
   return (
-    <BottomSheetModal
+    <OverlayScreenShell
       isOpen={isOpen}
       onClose={onClose}
-      title="Alertas Preditivos"
-      subtitle="Radar inteligente de faturas, ritmo e assinaturas"
-      ariaLabel="Central de Alertas Preditivos"
+      ariaLabel="Notificações"
+      ambientVariant="none"
+      isPrivacyHidden={isPrivacyHidden}
+      onTogglePrivacy={onTogglePrivacy}
+      centerSlot={
+        <span className="text-sm font-semibold text-white tracking-tight">
+          Notificações
+        </span>
+      }
     >
-      <div className="space-y-4 pb-2">
-        {/* Atalho Cofrinho Wrapped */}
-        {onOpenWrapped && (
-          <div className="liquid-glass-card rounded-[28px] p-4 border border-[#ccff00]/25 bg-gradient-to-br from-[#ccff00]/[0.08] via-black/40 to-black/60 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-2xl bg-[#ccff00]/15 border border-[#ccff00]/35 flex items-center justify-center shrink-0">
-                <Sparkles className="w-5 h-5 text-[#ccff00]" />
+      <div className="flex-1 overflow-y-auto no-scrollbar bg-black px-5 pb-10">
+        {/* Cabeçalho editorial */}
+        <div className="pt-2 pb-5 border-b border-zinc-900">
+          <h1 className="text-2xl font-bold tracking-tight text-white">Notificações</h1>
+          <p className="text-xs text-zinc-500 mt-1">
+            Alertas de faturas, ritmo de gastos, assinaturas e vencimentos.
+          </p>
+        </div>
+
+        {/* Notificações no navegador (sem fundo/card) */}
+        <div className="py-4 border-b border-zinc-900 flex flex-col gap-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="mt-0.5 text-zinc-400 shrink-0">
+                {effectivePermission === "granted" ? (
+                  <BellRing className="w-4 h-4" />
+                ) : (
+                  <Bell className="w-4 h-4" />
+                )}
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-bold text-white truncate">Cofrinho Wrapped Mensal</p>
-                <p className="text-xs text-zinc-400 truncate">
-                  Stories com vilões, VR/VA e Score 0–100
+                <div className="flex items-center gap-2">
+                  <p className="text-sm font-semibold text-white">
+                    Alertas no navegador
+                  </p>
+                  {effectivePermission === "granted" && (
+                    <span className="text-[11px] font-medium text-zinc-400">
+                      • Ativo
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
+                  {effectivePermission === "granted"
+                    ? "Service Worker ativo para avisos de fatura e vencimentos."
+                    : effectivePermission === "denied"
+                    ? "Permissão bloqueada nas configurações do navegador."
+                    : effectivePermission === "unsupported"
+                    ? "Recurso indisponível neste navegador."
+                    : "Receba avisos antes da fatura fechar ou vencer."}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 pl-7">
+            <button
+              type="button"
+              onClick={handleEnableNotifications}
+              disabled={isRegisteringPush || effectivePermission === "unsupported"}
+              className={`px-4 py-2 rounded-full text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 ${
+                effectivePermission === "granted"
+                  ? "bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-white"
+                  : "bg-[#ccff00] hover:bg-[#b8e600] text-black"
+              }`}
+            >
+              {isRegisteringPush
+                ? "Ativando..."
+                : effectivePermission === "granted"
+                ? "Enviar teste"
+                : "Ativar alertas"}
+            </button>
+          </div>
+
+          {pushFeedback && (
+            <p className="pl-7 text-[11px] text-zinc-400 leading-relaxed">
+              {pushFeedback}
+            </p>
+          )}
+        </div>
+
+        {/* Atalho Cofrinho Wrapped (sem fundo/card) */}
+        {onOpenWrapped && (
+          <div className="py-4 border-b border-zinc-900 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="mt-0.5 text-zinc-400 shrink-0">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white truncate">
+                  Resumo Mensal (Wrapped)
+                </p>
+                <p className="text-xs text-zinc-500 truncate mt-0.5">
+                  Análise de gastos, benefícios e pontuação mensal
                 </p>
               </div>
             </div>
@@ -192,171 +286,117 @@ export function PredictiveAlertsCenter({
             <button
               type="button"
               onClick={handleOpenWrapped}
-              className="px-3.5 py-2 rounded-full liquid-glass-btn-accent text-xs font-black shrink-0 cursor-pointer"
+              className="px-4 py-2 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-white text-xs font-semibold shrink-0 transition-colors cursor-pointer"
             >
               Abrir
             </button>
           </div>
         )}
 
-        {/* Card de Ativação Push / PWA */}
-        <div className="liquid-glass-card rounded-[28px] p-4 space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-2xl bg-white/[0.06] border border-white/15 flex items-center justify-center shrink-0">
-                {effectivePermission === "granted" ? (
-                  <BellRing className="w-5 h-5 text-[#ccff00]" />
-                ) : (
-                  <Bell className="w-5 h-5 text-zinc-200" />
-                )}
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-bold text-white">Notificações no navegador</p>
-                <p className="text-xs text-zinc-400">
-                  {effectivePermission === "granted"
-                    ? "Service Worker ativo para alertas locais e push."
-                    : effectivePermission === "denied"
-                    ? "Permissão bloqueada nas preferências do navegador."
-                    : effectivePermission === "unsupported"
-                    ? "Recurso indisponível neste navegador."
-                    : "Receba alertas antes da fatura fechar ou vencer."}
-                </p>
-              </div>
-            </div>
+        {/* Filtros minimalistas por prioridade */}
+        <div className="pt-5 pb-1 flex items-center gap-5 border-b border-zinc-900">
+          {(
+            [
+              { id: "all", label: `Todas (${alerts.length})` },
+              { id: "high", label: `Urgentes (${highCount})` },
+              { id: "medium", label: `Atenção (${mediumCount})` },
+            ] as const
+          ).map((tab) => {
+            const isActive = activeFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveFilter(tab.id)}
+                className={`pb-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                  isActive
+                    ? "border-white text-white"
+                    : "border-transparent text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
 
-            {effectivePermission === "granted" && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[11px] font-bold text-[#52e374] shrink-0">
-                <CheckCircle2 className="w-3 h-3" />
-                Ativo
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={handleEnableNotifications}
-              disabled={isRegisteringPush || effectivePermission === "unsupported"}
-              className={`w-full py-2.5 px-4 rounded-full text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45 ${
-                effectivePermission === "granted"
-                  ? "liquid-glass-btn text-white"
-                  : "liquid-glass-btn-accent"
-              }`}
-            >
-              <BellRing className="w-4 h-4" />
-              {isRegisteringPush
-                ? "Ativando..."
-                : effectivePermission === "granted"
-                ? "Enviar notificação de teste"
-                : "Ativar alertas PWA"}
-            </button>
-          </div>
-
-          {pushFeedback && (
-            <p className="text-[11px] text-zinc-300 bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2">
-              {pushFeedback}
+        {/* Lista de Notificações (sem fundo, separada apenas por linhas finas) */}
+        {filteredAlerts.length === 0 ? (
+          <div className="py-16 text-center flex flex-col items-center gap-2">
+            <CheckCircle2 className="w-6 h-6 text-zinc-600 stroke-[1.75]" />
+            <p className="text-sm font-semibold text-white">
+              {activeFilter === "all"
+                ? "Nenhuma notificação pendente"
+                : "Nenhum alerta nesta categoria"}
             </p>
-          )}
-        </div>
-
-        {/* Resumo de Prioridades */}
-        <div className="flex items-center justify-between px-1">
-          <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-            Radar de Alertas ({alerts.length})
-          </span>
-          <div className="flex items-center gap-1.5">
-            {highCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-[#fda4af] text-[10px] font-bold">
-                {highCount} urgente{highCount > 1 ? "s" : ""}
-              </span>
-            )}
-            {mediumCount > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-bold">
-                {mediumCount} atenção
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Lista Priorizada de Alertas */}
-        {alerts.length === 0 ? (
-          <div className="liquid-glass-card rounded-[28px] p-6 text-center space-y-2">
-            <AlertTriangle className="w-6 h-6 text-[#ccff00] mx-auto opacity-80" />
-            <p className="text-sm font-bold text-white">Nenhum risco detectado</p>
-            <p className="text-xs text-zinc-400">
-              Seu ritmo de gastos, cartões e assinaturas estão sob controle.
+            <p className="text-xs text-zinc-500 max-w-[260px]">
+              Seu ritmo de gastos, faturas e assinaturas estão dentro do esperado.
             </p>
           </div>
         ) : (
-          <div className="space-y-3">
-            {alerts.map((alert) => {
+          <ul className="divide-y divide-zinc-900">
+            {filteredAlerts.map((alert) => {
               const severityMeta = getSeverityMeta(alert.severity);
               const isWrappedAction = alert.category === "wrapped" && Boolean(onOpenWrapped);
 
               return (
-                <div
-                  key={alert.id}
-                  className={`liquid-glass-card rounded-[28px] p-4 space-y-2.5 border ${severityMeta.cardBorderClass}`}
-                >
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-9 h-9 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0">
-                        {getCategoryIcon(alert.category)}
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-bold text-white leading-snug">
-                          {alert.title}
-                        </h3>
-                      </div>
-                    </div>
+                <li key={alert.id} className="py-4 flex items-start gap-3">
+                  <div className="mt-0.5 shrink-0">{getCategoryIcon(alert.category)}</div>
 
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide shrink-0 ${severityMeta.badgeClass}`}
-                    >
-                      {severityMeta.label}
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-zinc-300 leading-relaxed">
-                    {maskCurrencyInText(alert.description, isPrivacyHidden)}
-                  </p>
-
-                  {(alert.amount !== undefined || alert.actionLabel) && (
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      {alert.amount !== undefined ? (
+                  <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className={`w-1.5 h-1.5 rounded-full ${severityMeta.dotClass}`} />
                         <span
-                          className={`text-xs font-black text-white px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/10 ${
+                          className={`text-[10px] font-semibold uppercase tracking-wider ${severityMeta.labelClass}`}
+                        >
+                          {severityMeta.label}
+                        </span>
+                      </span>
+
+                      {alert.amount !== undefined && (
+                        <span
+                          className={`text-xs font-semibold text-white tabular-nums ${
                             isPrivacyHidden ? "balance-blur" : ""
                           }`}
                         >
                           {formatBRL(alert.amount)}
                         </span>
-                      ) : (
-                        <span />
                       )}
+                    </div>
 
-                      {alert.actionLabel &&
-                        (isWrappedAction ? (
+                    <h3 className="text-sm font-semibold text-white leading-snug">
+                      {alert.title}
+                    </h3>
+
+                    <p className="text-xs text-zinc-400 leading-relaxed">
+                      {maskCurrencyInText(alert.description, isPrivacyHidden)}
+                    </p>
+
+                    {alert.actionLabel && (
+                      <div className="pt-1.5">
+                        {isWrappedAction ? (
                           <button
                             type="button"
                             onClick={handleOpenWrapped}
-                            className="px-3 py-1 rounded-full liquid-glass-pill text-[11px] font-bold text-[#ccff00] hover:border-[#ccff00]/50 cursor-pointer"
+                            className="px-4 py-1.5 rounded-full bg-[#ccff00] hover:bg-[#b8e600] text-black text-xs font-bold transition-colors cursor-pointer"
                           >
                             {alert.actionLabel}
                           </button>
                         ) : (
-                          <span className="px-3 py-1 rounded-full liquid-glass-pill text-[11px] font-semibold text-zinc-200">
+                          <span className="text-[11px] font-medium text-zinc-500">
                             {alert.actionLabel}
                           </span>
-                        ))}
-                    </div>
-                  )}
-                </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
       </div>
-    </BottomSheetModal>
+    </OverlayScreenShell>
   );
 }

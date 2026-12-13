@@ -92,6 +92,7 @@ export interface ExtratoClientProps {
   onOverlayChange?: (isOpen: boolean) => void;
   externalTxOpenRequest?: { txId: string; nonce: number } | null;
   externalFilterRequest?: { cardId?: string; period?: "invoice"; nonce: number } | null;
+  externalNewTxRequest?: number | null;
 }
 
 type FilterType = "all" | "income" | "expense" | "payment";
@@ -651,6 +652,7 @@ export function ExtratoClient({
   onOverlayChange,
   externalTxOpenRequest,
   externalFilterRequest,
+  externalNewTxRequest,
 }: ExtratoClientProps) {
   const router = useRouter();
 
@@ -1000,6 +1002,20 @@ export function ExtratoClient({
   const [centsAmount, setCentsAmount] = useState<number>(0);
   const [newTitle, setNewTitle] = useState("");
   const [newDate, setNewDate] = useState(() => getLocalTodayIso());
+
+  const handleOpenNewTxModal = useCallback(() => {
+    setNewDate(getLocalTodayIso());
+    setCentsAmount(0);
+    setNewTitle("");
+    setIsNewTxModalOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (!externalNewTxRequest) return;
+    queueMicrotask(() => {
+      handleOpenNewTxModal();
+    });
+  }, [externalNewTxRequest, handleOpenNewTxModal]);
   const [newTime, setNewTime] = useState(() => {
     const d = new Date();
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -5331,6 +5347,7 @@ export function ExtratoClient({
         onNavigateHome={() => (onNavigateToHome ? onNavigateToHome() : router.push("/"))}
         onTransfer={() => console.log("Já está no extrato")}
         onOpenMascot={onOpenMascot || (() => console.log("Mascote Cofrinho"))}
+        onAddTransaction={handleOpenNewTxModal}
         placeholder="Pergunte ao Cofrinho"
       />
     </main>

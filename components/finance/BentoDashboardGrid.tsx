@@ -34,6 +34,8 @@ interface BentoDashboardGridProps {
     income: number;
     expense: number;
     balance: number;
+    expectedIncome?: number;
+    pendingExpectedIncome?: number;
   };
   installments?: {
     totalRemaining: number;
@@ -177,8 +179,9 @@ export function BentoDashboardGrid({
       maximumFractionDigits: 2,
     });
 
-  const maxCashVal = Math.max(cashFlow.income, cashFlow.expense, 1);
-  const incomeBarWidth = Math.max(12, Math.min(100, Math.round((cashFlow.income / maxCashVal) * 100)));
+  const effectiveIncomeForBar = Math.max(cashFlow.income, cashFlow.expectedIncome || 0);
+  const maxCashVal = Math.max(effectiveIncomeForBar, cashFlow.expense, 1);
+  const incomeBarWidth = Math.max(12, Math.min(100, Math.round((effectiveIncomeForBar / maxCashVal) * 100)));
   const expenseBarWidth = Math.max(12, Math.min(100, Math.round((cashFlow.expense / maxCashVal) * 100)));
 
   return (
@@ -208,6 +211,15 @@ export function BentoDashboardGrid({
             >
               R$ {formatCurrency(cashFlow.income)}
             </span>
+            {(cashFlow.pendingExpectedIncome || 0) > 0 && (
+              <span
+                className={`text-[10px] font-semibold text-[#ccff00]/85 leading-tight ${
+                  isPrivacyHidden ? "balance-blur" : ""
+                }`}
+              >
+                + R$ {formatCurrency(cashFlow.pendingExpectedIncome || 0)} previsto
+              </span>
+            )}
             <span
               className={`text-lg sm:text-xl font-bold tracking-tight text-[#ff5252] leading-tight ${
                 isPrivacyHidden ? "balance-blur" : ""

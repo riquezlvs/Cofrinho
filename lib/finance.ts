@@ -13,6 +13,8 @@ import {
   creditCardCreateSchema,
   creditCardUpdateSchema,
   detectInjectionAttempt,
+  expectedIncomeCreateSchema,
+  expectedIncomeUpdateSchema,
   personCreateSchema,
   personDebtCreateSchema,
   transactionCreateSchema,
@@ -25,6 +27,7 @@ import {
   CategorySpend,
   CreditCardSummary,
   DashboardData,
+  ExpectedIncome,
   ExtratoData,
   ExtratoTransaction,
   InstallmentScheduleItem,
@@ -44,9 +47,14 @@ import {
   getBillingCycleForDate,
 } from "@/lib/billingCycle";
 import { sortCardsWithDefaultFirst } from "@/lib/cards";
+import {
+  computeEffectiveMonthlyIncome,
+  getExpectedIncomeForMonth,
+} from "@/lib/expectedIncomes";
 
 export type {
   DashboardData,
+  ExpectedIncome,
   ExtratoData,
   ExtratoTransaction,
   Person,
@@ -138,8 +146,8 @@ export async function getDashboardData(): Promise<DashboardData> {
   const userName = getUserDisplayName(user);
   const userAvatarUrl = getUserAvatarUrl(user);
 
-  // 2. Buscar Contas, Cartões, Categorias e Transações em paralelo no Supabase
-  const [accountsRes, cardsRes, categoriesRes, transactionsRes] = await Promise.all([
+  // 2. Buscar Contas, Cartões, Categorias, Transações e Rendas Previstas em paralelo no Supabase
+  const [accountsRes, cardsRes, categoriesRes, transactionsRes, expectedIncomesRes] = await Promise.all([
     supabase.from("accounts").select("*").eq("user_id", userId),
     supabase
       .from("credit_cards")
@@ -154,12 +162,32 @@ export async function getDashboardData(): Promise<DashboardData> {
       .eq("user_id", userId)
       .order("transaction_date", { ascending: false })
       .order("created_at", { ascending: false }),
+    supabase
+      .from("expected_incomes")
+      .select("*")
+      .eq("user_id", userId)
+      .order("day_of_month", { ascending: true })
+      .order("created_at", { ascending: true }),
   ]);
 
   const rawAccounts = accountsRes.data || [];
   const rawCards = cardsRes.data || [];
   const rawCategories = categoriesRes.data || [];
   const rawTransactions = transactionsRes.data || [];
+  const rawExpectedIncomes = expectedIncomesRes?.error ? [] : expectedIncomesRes?.data || [];
+
+  const expectedIncomes: ExpectedIncome[] = rawExpectedIncomes.map((row) => ({
+    id: row.id,
+    title: row.title,
+    category: row.category || "salary",
+    amount: Number(row.amount || 0),
+    recurrence: row.recurrence || "monthly",
+    dayOfMonth: Number(row.day_of_month || 5),
+    targetMonth: row.target_month || undefined,
+    monthOfYear: row.month_of_year ? Number(row.month_of_year) : undefined,
+    isActive: row.is_active !== false,
+    notes: row.notes || undefined,
+  }));
 
   // 3. Cálculos de Datas e Ciclo Mensal
   const now = new Date();
@@ -564,7 +592,7 @@ export async function getDashboardData(): Promise<DashboardData> {
     items: subscriptionItems,
   };
 
-  // 8. Fluxo de Caixa (Cash Flow) - Filtrado para o mês atual
+  // 8. Fluxo de Caixa (Cash Flow) - Filtrado para o mês atual + Rendas Previstas
   const incomeTxs = rawTransactions.filter(
     (t) =>
       t.type === "income" &&
@@ -575,11 +603,19 @@ export async function getDashboardData(): Promise<DashboardData> {
   const totalIncome = Number(
     incomeTxs.reduce((sum, t) => sum + Number(t.amount || 0), 0).toFixed(2)
   );
+  const expectedThisMonth = getExpectedIncomeForMonth(expectedIncomes, currentCompetencePrefix);
+  const { effective: effectiveMonthlyIncome, pendingExpected: pendingExpectedIncome } =
+    computeEffectiveMonthlyIncome(totalIncome, expectedThisMonth.total);
+
+  const dynamicPlannedLimit =
+    effectiveMonthlyIncome > 0 ? Math.round(effectiveMonthlyIncome * 0.8) : plannedLimit;
 
   const cashFlow: CashFlowSummary = {
     income: totalIncome,
     expense: totalMonthExpenses,
     balance: Number((totalIncome - totalMonthExpenses).toFixed(2)),
+    expectedIncome: expectedThisMonth.total,
+    pendingExpectedIncome,
   };
 
   // 9. Parcelamentos em Andamento (Motor Bola de Neve)
@@ -616,13 +652,13 @@ export async function getDashboardData(): Promise<DashboardData> {
   };
 
   // 10. Cálculo Safe to Spend (Saldo Livre Real conforme ESCOPO.MD)
-  // Fórmula: Saldo em Contas Líquidas + Entradas - Faturas e Despesas
+  // Fórmula: Saldo em Contas Líquidas + Entradas (realizadas ou previstas do mês, sem duplicar) - Despesas
   const liquidAccountBalance = rawAccounts
     .filter((a) => !a.is_isolated)
     .reduce((sum, a) => sum + Number(a.balance || 0), 0);
 
   const calculatedSafeToSpend =
-    liquidAccountBalance + totalIncome - totalMonthExpenses;
+    liquidAccountBalance + effectiveMonthlyIncome - totalMonthExpenses;
 
   const finalSafeToSpend = Math.max(
     0,
@@ -713,6 +749,8 @@ export async function getDashboardData(): Promise<DashboardData> {
     totalInvoices,
     creditCards,
     creditCard: defaultCard,
+    expectedIncomes,
+    expectedMonthlyIncome: expectedThisMonth.total,
     safeToSpend: {
       amount: finalSafeToSpend,
       dailyFree,
@@ -721,11 +759,11 @@ export async function getDashboardData(): Promise<DashboardData> {
     monthOverview: {
       month: monthName,
       monthShort,
-      limitPlanned: plannedLimit,
+      limitPlanned: dynamicPlannedLimit,
       totalSpent: totalMonthExpenses,
       percentageConsumed: Math.min(
         100,
-        Math.round((totalMonthExpenses / plannedLimit) * 100)
+        Math.round((totalMonthExpenses / Math.max(1, dynamicPlannedLimit)) * 100)
       ),
       categories: categorySpends,
       topCategoryName,
@@ -743,7 +781,7 @@ export async function getExtratoData(): Promise<ExtratoData> {
   const userName = getUserDisplayName(user);
   const userAvatarUrl = getUserAvatarUrl(user);
 
-  const [txRes, catRes, accRes, cardsRes, peopleRes, splitsRes, personDebtsRes] = await Promise.all([
+  const [txRes, catRes, accRes, cardsRes, peopleRes, splitsRes, personDebtsRes, expectedIncomesRes] = await Promise.all([
     supabase
       .from("transactions")
       .select("*, category:categories(*), account:accounts(*), credit_card:credit_cards(*)")
@@ -765,6 +803,12 @@ export async function getExtratoData(): Promise<ExtratoData> {
       .select("*")
       .eq("user_id", userId)
       .order("due_date", { ascending: true }),
+    supabase
+      .from("expected_incomes")
+      .select("*")
+      .eq("user_id", userId)
+      .order("day_of_month", { ascending: true })
+      .order("created_at", { ascending: true }),
   ]);
 
   const rawTransactions = txRes.data || [];
@@ -774,6 +818,23 @@ export async function getExtratoData(): Promise<ExtratoData> {
   const rawPeople = peopleRes.data || [];
   const rawSplits = splitsRes?.data || [];
   const rawPersonDebts = personDebtsRes?.error ? [] : personDebtsRes?.data || [];
+  const rawExpectedIncomes = expectedIncomesRes?.error ? [] : expectedIncomesRes?.data || [];
+
+  const expectedIncomes: ExpectedIncome[] = rawExpectedIncomes.map((row) => ({
+    id: row.id,
+    title: row.title,
+    category: row.category || "salary",
+    amount: Number(row.amount || 0),
+    recurrence: row.recurrence || "monthly",
+    dayOfMonth: Number(row.day_of_month || 5),
+    targetMonth: row.target_month || undefined,
+    monthOfYear: row.month_of_year ? Number(row.month_of_year) : undefined,
+    isActive: row.is_active !== false,
+    notes: row.notes || undefined,
+  }));
+  const nowForExtrato = new Date();
+  const currMonthKeyForExtrato = `${nowForExtrato.getFullYear()}-${String(nowForExtrato.getMonth() + 1).padStart(2, "0")}`;
+  const expectedMonthlyIncome = getExpectedIncomeForMonth(expectedIncomes, currMonthKeyForExtrato).total;
 
   const defaultCategories = [
     { id: "cat-1", name: "Alimentação", type: "expense", color: "#ccff00", icon: "cart" },
@@ -1208,6 +1269,8 @@ export async function getExtratoData(): Promise<ExtratoData> {
     creditCards,
     people,
     personDebts,
+    expectedIncomes,
+    expectedMonthlyIncome,
   };
 }
 
@@ -3140,5 +3203,219 @@ export async function deleteAccount(
     }
     console.error("Erro interno ao remover conta:", err);
     return { success: false, error: "Erro interno ao remover conta." };
+  }
+}
+
+export async function createExpectedIncome(payload: {
+  title: string;
+  category?: ExpectedIncome["category"];
+  amount: number;
+  recurrence?: ExpectedIncome["recurrence"];
+  dayOfMonth?: number;
+  targetMonth?: string | null;
+  monthOfYear?: number | null;
+  isActive?: boolean;
+  notes?: string | null;
+}): Promise<{ success: boolean; data?: ExpectedIncome; error?: string }> {
+  try {
+    const { supabase, user } = await requireAuth();
+
+    const injection = detectInjectionAttempt(payload);
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "createExpectedIncome", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const parsed = expectedIncomeCreateSchema.safeParse(payload);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Dados da renda prevista inválidos.",
+      };
+    }
+
+    const input = parsed.data;
+    const { data, error } = await supabase
+      .from("expected_incomes")
+      .insert({
+        user_id: user.id,
+        title: input.title,
+        category: input.category,
+        amount: input.amount,
+        recurrence: input.recurrence,
+        day_of_month: input.dayOfMonth,
+        target_month: input.recurrence === "once" ? input.targetMonth || null : null,
+        month_of_year: input.recurrence === "yearly" ? input.monthOfYear || null : null,
+        is_active: input.isActive,
+        notes: input.notes || null,
+      })
+      .select()
+      .single();
+
+    if (error || !data) {
+      console.error("Erro ao cadastrar renda prevista:", error);
+      return {
+        success: false,
+        error: "Não foi possível salvar a renda prevista. Verifique se a migration expected_incomes foi aplicada.",
+      };
+    }
+
+    return {
+      success: true,
+      data: {
+        id: data.id,
+        title: data.title,
+        category: data.category,
+        amount: Number(data.amount || 0),
+        recurrence: data.recurrence,
+        dayOfMonth: Number(data.day_of_month || 5),
+        targetMonth: data.target_month || undefined,
+        monthOfYear: data.month_of_year ? Number(data.month_of_year) : undefined,
+        isActive: data.is_active !== false,
+        notes: data.notes || undefined,
+      },
+    };
+  } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro interno ao cadastrar renda prevista:", err);
+    return { success: false, error: "Erro interno ao cadastrar renda prevista." };
+  }
+}
+
+export async function updateExpectedIncome(
+  incomeId: string,
+  updates: {
+    title?: string;
+    category?: ExpectedIncome["category"];
+    amount?: number;
+    recurrence?: ExpectedIncome["recurrence"];
+    dayOfMonth?: number;
+    targetMonth?: string | null;
+    monthOfYear?: number | null;
+    isActive?: boolean;
+    notes?: string | null;
+  }
+): Promise<{ success: boolean; data?: ExpectedIncome; error?: string }> {
+  try {
+    const { supabase, user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ incomeId, updates });
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "updateExpectedIncome", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const idParsed = uuidSchema.safeParse(incomeId);
+    if (!idParsed.success) {
+      return { success: false, error: "Identificador de renda inválido." };
+    }
+
+    const parsed = expectedIncomeUpdateSchema.safeParse(updates);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Dados de atualização inválidos.",
+      };
+    }
+
+    const valid = parsed.data;
+    const dbPayload: Record<string, unknown> = {};
+    if (valid.title !== undefined) dbPayload.title = valid.title;
+    if (valid.category !== undefined) dbPayload.category = valid.category;
+    if (valid.amount !== undefined) dbPayload.amount = valid.amount;
+    if (valid.recurrence !== undefined) {
+      dbPayload.recurrence = valid.recurrence;
+      if (valid.recurrence === "monthly") {
+        dbPayload.target_month = null;
+        dbPayload.month_of_year = null;
+      } else if (valid.recurrence === "once") {
+        dbPayload.month_of_year = null;
+      } else if (valid.recurrence === "yearly") {
+        dbPayload.target_month = null;
+      }
+    }
+    if (valid.dayOfMonth !== undefined) dbPayload.day_of_month = valid.dayOfMonth;
+    if (valid.targetMonth !== undefined) dbPayload.target_month = valid.targetMonth || null;
+    if (valid.monthOfYear !== undefined) dbPayload.month_of_year = valid.monthOfYear || null;
+    if (valid.isActive !== undefined) dbPayload.is_active = valid.isActive;
+    if (valid.notes !== undefined) dbPayload.notes = valid.notes || null;
+
+    const { data, error } = await supabase
+      .from("expected_incomes")
+      .update(dbPayload)
+      .eq("id", idParsed.data)
+      .eq("user_id", user.id)
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      console.error("Erro ao atualizar renda prevista:", error);
+      return { success: false, error: "Não foi possível atualizar a renda prevista." };
+    }
+    if (!data) {
+      return { success: false, error: "Renda prevista não encontrada." };
+    }
+
+    return {
+      success: true,
+      data: {
+        id: data.id,
+        title: data.title,
+        category: data.category,
+        amount: Number(data.amount || 0),
+        recurrence: data.recurrence,
+        dayOfMonth: Number(data.day_of_month || 5),
+        targetMonth: data.target_month || undefined,
+        monthOfYear: data.month_of_year ? Number(data.month_of_year) : undefined,
+        isActive: data.is_active !== false,
+        notes: data.notes || undefined,
+      },
+    };
+  } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro interno ao atualizar renda prevista:", err);
+    return { success: false, error: "Erro interno ao atualizar renda prevista." };
+  }
+}
+
+export async function deleteExpectedIncome(
+  incomeId: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { supabase, user } = await requireAuth();
+
+    const injection = detectInjectionAttempt({ incomeId });
+    if (injection.detected) {
+      await reportInjectionAttempt(user.id, user.email, "deleteExpectedIncome", injection);
+      return { success: false, error: "Entrada bloqueada por conter padrão inválido." };
+    }
+
+    const idParsed = uuidSchema.safeParse(incomeId);
+    if (!idParsed.success) {
+      return { success: false, error: "Identificador de renda inválido." };
+    }
+
+    const { error } = await supabase
+      .from("expected_incomes")
+      .delete()
+      .eq("id", idParsed.data)
+      .eq("user_id", user.id);
+
+    if (error) {
+      console.error("Erro ao excluir renda prevista:", error);
+      return { success: false, error: "Não foi possível excluir a renda prevista." };
+    }
+
+    return { success: true };
+  } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return { success: false, error: err.message };
+    }
+    console.error("Erro interno ao excluir renda prevista:", err);
+    return { success: false, error: "Erro interno ao excluir renda prevista." };
   }
 }
